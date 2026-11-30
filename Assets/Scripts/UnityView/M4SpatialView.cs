@@ -88,9 +88,11 @@ namespace ProjectHero.UnityView
         {
             if (_view?.Model.Decision == null || _tools == null || !_tools.gameObject.activeInHierarchy) return;
             var keyboard = Keyboard.current;
-            var selected = EventSystem.current?.currentSelectedGameObject;
-            bool typing = selected?.GetComponent<TMP_InputField>()?.isFocused == true;
-            bool sliderFocused = selected != null && selected.GetComponent<UnityEngine.UI.Slider>() != null;
+            var eventSystem = EventSystem.current;
+            var selected = eventSystem != null ? eventSystem.currentSelectedGameObject : null;
+            // EventSystem can retain the managed reference after a focused control is destroyed.
+            bool typing = selected != null && selected.TryGetComponent<TMP_InputField>(out var input) && input.isFocused;
+            bool sliderFocused = selected != null && selected.TryGetComponent<UnityEngine.UI.Slider>(out _);
             if (!typing && !_view.ResumeChoiceVisible && _view.Clock.State != BattleClockState.SystemPaused && _view.Clock.State != BattleClockState.Ended)
             {
                 if (keyboard?.f3Key.wasPressedThisFrame == true) ToggleDiagnostics();
@@ -166,7 +168,7 @@ namespace ProjectHero.UnityView
             foreach (var contact in _view.TimelineView.Contacts.Where(c => c.Tick == CursorTick))
             {
                 var target = Preview.Units.FirstOrDefault(u => u.UnitId == contact.TargetUnitId);
-                if (target != null) WorldLabel(target.Position, (SelectedContact == contact ? "▶ " : "") + "◆ " + contact.Outcome, 44, () => SelectContact(contact));
+                if (target != null) WorldLabel(target.Position, (SelectedContact == contact ? "已选 · " : "") + "◆ " + contact.Outcome, 44, () => SelectContact(contact));
             }
             _ghostMesh.SetVertices(ghostVertices); _ghostMesh.SetTriangles(ghostIndices, 0); _ghostMesh.RecalculateBounds();
             _configuredMesh.SetVertices(configuredVertices); _configuredMesh.SetTriangles(configuredIndices, 0); _configuredMesh.RecalculateBounds();

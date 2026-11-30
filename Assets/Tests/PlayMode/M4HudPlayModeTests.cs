@@ -120,6 +120,30 @@ namespace ProjectHero.Tests.PlayMode
             Assert.That(Bootstrap.NewDriver.CurrentSnapshot.ComputeHash(), Is.EqualTo(hash));
             Assert.That(view.Model.SubmittedCommands, Is.Zero);
         }
+        [UnityTest] public IEnumerator RemovingFocusedDraftDoesNotBreakSpatialUpdate()
+        {
+            yield return LoadMainScene();
+            var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>();
+            var model = view.Model;
+            var hero = model.Decision.ControlledUnitIds.Single();
+            var guard = model.Decision.ActionSetOf(hero).First(id => model.Decision.FindAction(id).Type == ActionType.Guard);
+            model.AppendDraft(new AddOrdinaryPlanOperation(1, hero, guard, 20));
+            view.RefreshPlanningHud();
+
+            var remove = view.GetComponentsInChildren<UnityEngine.UI.Button>().Single(button => button.name == "Remove");
+            var selected = remove.gameObject;
+            var eventSystem = EventSystem.current;
+            eventSystem.SetSelectedGameObject(selected);
+            remove.onClick.Invoke();
+
+            yield return WaitFrames(3);
+            Assert.That(model.Drafts.Entries, Is.Empty);
+            Assert.That(selected == null, Is.True, "Removing a draft destroys its focused button.");
+            Assert.That(ReferenceEquals(eventSystem.currentSelectedGameObject, selected), Is.True,
+                "Exercise the Update path while EventSystem still holds the destroyed button.");
+            LogAssert.NoUnexpectedReceived();
+        }
+
         [UnityTest] public IEnumerator KeyboardCursorFocusPauseAndAccessibilityUseNativeHudWithoutCommands()
         {
             yield return LoadMainScene(); var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>(); var space = view.SpatialView;
