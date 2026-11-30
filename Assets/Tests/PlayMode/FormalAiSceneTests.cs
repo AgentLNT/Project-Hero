@@ -16,6 +16,90 @@ namespace ProjectHero.Tests.PlayMode
         protected override bool UseLegacyComparisonScene => false;
 
         [UnityTest]
+        public IEnumerator BackgroundEnemyDecisionPublishesOneTickAndKeepsTheReplayDeterministic()
+        {
+            yield return LoadMainScene();
+            var driver = Bootstrap.NewDriver;
+            var view = UnityEngine.Object.FindFirstObjectByType<ProjectHero.UnityView.BattlePresentationView>();
+            var source = Bootstrap.GetComponents<UnityEngine.MonoBehaviour>().OfType<IBattleSimulationSource>().Single().BuildSeed();
+            long enemyWindowTick = source.Definition.FindEncounter(source.EncounterId).TurnSubmission.WindowDurationTicks;
+            var advance = typeof(UnityBattleDriver).GetMethod("AdvanceRuntimeFrame", BindingFlags.Instance | BindingFlags.NonPublic);
+            Bootstrap.enabled = false;
+            try
+            {
+                for (int frame = 0; frame < enemyWindowTick * 2 && driver.CurrentSnapshot.Tick < enemyWindowTick - 1; frame++)
+                    Bootstrap.DriveFrameForTests(0, 1f / 60);
+                var before = driver.CurrentSnapshot;
+                Assert.That(before.Tick, Is.EqualTo(enemyWindowTick - 1));
+
+                advance.Invoke(driver, new object[] { new BattleFrameDelta(1f / 60, false, true) });
+                Assert.That(driver.IsAwaitingAiDecision, Is.True);
+                Assert.That(driver.CurrentSnapshot, Is.SameAs(before));
+                Assert.That(view.Model.Decision.Tick, Is.EqualTo(before.Tick));
+                Assert.That(view.Model.CanPlan, Is.False);
+                Assert.That(view.Model.HudPreviews.Decision.Tick, Is.EqualTo(before.Tick));
+
+                Bootstrap.SetPaused(true);
+                float deadline = UnityEngine.Time.realtimeSinceStartup + 20;
+                while (driver.IsAwaitingAiDecision && UnityEngine.Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                    advance.Invoke(driver, new object[] { new BattleFrameDelta(1f / 60, true, true) });
+                }
+
+                Assert.That(driver.IsAwaitingAiDecision, Is.False);
+                Assert.That(driver.CurrentSnapshot.Tick, Is.EqualTo(enemyWindowTick));
+                Assert.That(view.Model.Decision.Tick, Is.EqualTo(enemyWindowTick));
+                Assert.That(driver.Clock.State, Is.EqualTo(ProjectHero.UnityView.BattleClockState.SystemPaused));
+                var replay = driver.RecordedReplay;
+                using var player = new ReplayPlayer(source.Definition);
+                player.Load(replay);
+                player.Play();
+                while (!player.IsComplete && player.Deviation == null) player.AdvanceOneTick();
+                Assert.That(player.Deviation, Is.Null);
+                Assert.That(player.CurrentSnapshot.ComputeHash(), Is.EqualTo(driver.CurrentSnapshot.ComputeHash()));
+            }
+            finally { Bootstrap.enabled = true; }
+        }
+
+        [UnityTest]
+        public IEnumerator ReleasingAnInFlightEnemyDecisionLeavesTheNextBattleIndependent()
+        {
+            yield return LoadMainScene();
+            var driver = Bootstrap.NewDriver;
+            var source = Bootstrap.GetComponents<UnityEngine.MonoBehaviour>().OfType<IBattleSimulationSource>().Single().BuildSeed();
+            long enemyWindowTick = source.Definition.FindEncounter(source.EncounterId).TurnSubmission.WindowDurationTicks;
+            var advance = typeof(UnityBattleDriver).GetMethod("AdvanceRuntimeFrame", BindingFlags.Instance | BindingFlags.NonPublic);
+            Bootstrap.enabled = false;
+            try
+            {
+                for (int frame = 0; frame < enemyWindowTick * 2 && driver.CurrentSnapshot.Tick < enemyWindowTick - 1; frame++)
+                    Bootstrap.DriveFrameForTests(0, 1f / 60);
+                Assert.That(driver.CurrentSnapshot.Tick, Is.EqualTo(enemyWindowTick - 1));
+                advance.Invoke(driver, new object[] { new BattleFrameDelta(1f / 60, false, true) });
+                Assert.That(driver.IsAwaitingAiDecision, Is.True);
+                var pending = (System.Threading.Tasks.Task)typeof(UnityBattleDriver)
+                    .GetField("_backgroundStep", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(driver);
+
+                Assert.That(Bootstrap.StopBattle("released-during-ai"), Is.True);
+                Assert.That(Bootstrap.ReleaseBattle(), Is.True);
+                Assert.That(driver.IsAwaitingAiDecision, Is.False);
+                Assert.That(driver.RecordedReplay, Is.Null);
+                Bootstrap.enabled = true;
+                Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+                Bootstrap.enabled = false;
+                var nextBattle = driver.CurrentSnapshot;
+
+                float deadline = UnityEngine.Time.realtimeSinceStartup + 20;
+                while (!pending.IsCompleted && UnityEngine.Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.That(pending.Status, Is.EqualTo(System.Threading.Tasks.TaskStatus.RanToCompletion));
+                Assert.That(driver.CurrentSnapshot, Is.SameAs(nextBattle));
+                Assert.That(driver.RecordedReplay.Records, Is.Empty);
+            }
+            finally { Bootstrap.enabled = true; }
+        }
+
+        [UnityTest]
         public IEnumerator DefaultEnemyApproachesThroughProductionClockWithoutReplacingSceneSource()
         {
             yield return LoadMainScene();

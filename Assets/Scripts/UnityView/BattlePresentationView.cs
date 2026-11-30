@@ -16,6 +16,7 @@ using ProjectHero.Logic.Snapshots;
 using ProjectHero.Logic.Timeline;
 using ProjectHero.UnityView.Replay;
 using TMPro;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -25,6 +26,11 @@ namespace ProjectHero.UnityView
     /// <summary>Explicitly authored Canvas consumer and input routing. Never owns the battle clock.</summary>
     public sealed class BattlePresentationView : MonoBehaviour, IBattleViewConsumer, IBattleInputConsumer, IBattleViewLifetimeConsumer, IBattleDiagnosticFrameConsumer
     {
+        private static readonly ProfilerMarker ConsumeMarker = new ProfilerMarker("ProjectHero.Presentation.Consume");
+        private static readonly ProfilerMarker LateUpdateMarker = new ProfilerMarker("ProjectHero.HUD.LateUpdate");
+        private static readonly ProfilerMarker RenderMarker = new ProfilerMarker("ProjectHero.HUD.Render");
+        internal long? LastHudRefreshTick { get; private set; }
+
         [SerializeField] private MonoBehaviour _bootstrap;
         private IBattleRuntimeHost Runtime => _bootstrap as IBattleRuntimeHost;
         [SerializeField] private BattleViewRegistry _registry;
@@ -269,6 +275,7 @@ namespace ProjectHero.UnityView
         }
         public void ReleaseVisuals()
         {
+            LastHudRefreshTick = null;
             _bound = false; Model.Drafts.Reset(); Model.CancelDraft(); _candidate = null; _editingDraft = 0; _selectedReaction = 0; _selectedAction = default; _selectedDodgePreview = null;
             if (_hud != null) _hud.Release();
             ReactionView?.Release();
@@ -367,6 +374,7 @@ namespace ProjectHero.UnityView
         public void Consume(EventBatch events, LogicSnapshot snapshot)
         {
             if (this == null || _registry == null) return;
+            using var sample = ConsumeMarker.Auto();
             _registry.Consume(events, snapshot);
             if (_bound) _footprints?.Consume(snapshot.Units);
             if (_bound)
@@ -443,7 +451,7 @@ namespace ProjectHero.UnityView
         }
         public void ResumePlanning(bool apply)
         {
-            if (Clock.State != BattleClockState.TacticalPlanning) return;
+            if (Clock.State != BattleClockState.TacticalPlanning || Model.IsAwaitingAiDecision) return;
             if (apply && Model.HasDraft && Model.ConfirmDraft() != null) return;
             Runtime.NewDriver.ResumeTactically();
             string code = Model.SubmitOnResume();
@@ -453,6 +461,7 @@ namespace ProjectHero.UnityView
         private void LateUpdate()
         {
             if (!_bound) return;
+            using var sample = LateUpdateMarker.Auto();
             _refreshElapsed += Time.unscaledDeltaTime;
             if (_refreshElapsed >= 0.1f) { _refreshElapsed = 0; Render(); }
             if (ReactionView?.AwaitingDestination == true)
@@ -544,8 +553,10 @@ namespace ProjectHero.UnityView
         private void Render()
         {
             if (!_bound) return;
+            using var sample = RenderMarker.Auto();
+            var decision = Model.Decision;
             var text = new StringBuilder();
-            foreach (var unit in Model.Decision.VisibleUnits)
+            foreach (var unit in decision.VisibleUnits)
             {
                 if (!unit.Traits.IsCombatant) continue;
                 text.Append("单位 ").Append(unit.UnitId).Append("  生命 ").Append(unit.HealthQ10 / 1024f)
@@ -557,10 +568,10 @@ namespace ProjectHero.UnityView
             }
             var window = Model.Window;
             if (window != null) text.Append("窗口拥有者 ").Append(window.OwnerUnitId).Append(" · 剩余 ")
-                .Append((Math.Max(0L, window.EndTick - Model.Decision.Tick - 1L)
-                    / (double)Model.Decision.Definition.TicksPerSecond).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
+                .Append((Math.Max(0L, window.EndTick - decision.Tick - 1L)
+                    / (double)decision.Definition.TicksPerSecond).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
                 .Append(" s\n");
-            if (Model.Decision.BattleEnd.IsEnded) text.Append(Model.Decision.BattleEnd.ResultCode);
+            if (decision.BattleEnd.IsEnded) text.Append(decision.BattleEnd.ResultCode);
             _status.text = text.ToString();
             _confirm.interactable = ((Model.HasDraft && Model.Preview?.Succeeded == true && Model.Drafts.State != ScheduleDraftState.Stale)
                 || (_selectedReaction != 0 && _selectedDodgePreview?.RejectionCode == null)) && Model.CanPlan;
@@ -578,6 +589,7 @@ namespace ProjectHero.UnityView
             RenderTimeline();
             ReactionView?.Refresh();
             SpatialView?.Refresh();
+            LastHudRefreshTick = decision.Tick;
         }
         private void RenderPreview()
         {

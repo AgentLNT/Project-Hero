@@ -1,12 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using ProjectHero.Logic;
+using ProjectHero.Logic.Actions;
+using ProjectHero.Logic.AI;
+using ProjectHero.Logic.Commands;
 using ProjectHero.Logic.Definitions;
 using ProjectHero.Logic.Events;
+using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Simulation;
 using ProjectHero.Logic.Initialization;
 using ProjectHero.Logic.Replay;
 using ProjectHero.Logic.Snapshots;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace ProjectHero.Core.Compatibility.Runtime
@@ -33,6 +41,8 @@ namespace ProjectHero.Core.Compatibility.Runtime
         /// <summary>单帧最多推进的固定 Tick 数（防止一帧卡顿导致无限推进）。</summary>
         public const int MaxTicksPerFrame = 8;
 
+        private static readonly ProfilerMarker AdvanceFrameMarker = new ProfilerMarker("ProjectHero.Battle.Frame");
+        private static readonly ProfilerMarker StepMarker = new ProfilerMarker("ProjectHero.Battle.Step");
         private readonly List<string> _recentEventNames = new List<string>();
 
         private BattleRuntimeContext _context;
@@ -51,33 +61,51 @@ namespace ProjectHero.Core.Compatibility.Runtime
         private BattleReplay _releasedReplay;
         private string _replayRecordingError;
         private Input.RuntimeViewLogicPort _hudPort;
+        private readonly List<Input.RuntimeViewLogicPort> _playerPorts = new List<Input.RuntimeViewLogicPort>();
+        private ControllerId[] _forecastControllers = Array.Empty<ControllerId>();
+        private Task<StepResult> _backgroundStep;
+        private LogicSnapshot _heldSnapshot;
+        private bool _backgroundFailed;
+        private bool _stopAfterBackgroundStep;
+        private string _deferredStopReason;
+
         public ProjectHero.UnityView.BattleClockController Clock { get; } = new ProjectHero.UnityView.BattleClockController();
-        public void EnableHudClock(ProjectHero.Logic.Ids.ControllerId controller)
+        public void EnableHudClock(ControllerId controller)
         {
-            _hudPort = new Input.RuntimeViewLogicPort(_simulation, controller, () => _paused || Clock.IsPaused || _stopped);
+            if (_hudPort != null) _playerPorts.Remove(_hudPort);
+            _hudPort = CreatePlayerPort(controller);
             Clock.Observe(_hudPort.DecisionSnapshot, _hudPort.CurrentWindow, _hudPort.HudPreviews, null);
         }
 
-        public LogicSnapshot CurrentSnapshot => _simulation?.CurrentSnapshot;
+        public LogicSnapshot CurrentSnapshot => _heldSnapshot ?? _simulation?.CurrentSnapshot;
+        public bool IsAwaitingAiDecision => _backgroundStep != null;
         public ReplayHeader ReplayHeader => _recorder?.Header ?? _releasedReplay?.Header;
         public string ReplayRecordingError => _replayRecordingError;
-        public BattleReplay RecordedReplay => _replayRecordingError == null
+        public BattleReplay RecordedReplay => _replayRecordingError == null && !IsAwaitingAiDecision
             ? _recorder?.BuildReplay() ?? _releasedReplay : null;
 
         public void ReleaseSimulation()
         {
             (_view as IBattleViewLifetimeConsumer)?.ReleaseVisuals();
-            _releasedReplay = _replayRecordingError == null ? _recorder?.BuildReplay() : null;
+            _releasedReplay = RecordedReplay;
             _recorder = null;
-            _simulation?.Dispose();
-            _simulation = null;
+            ReleaseSimulationOwnership();
         }
 
-        public Input.ViewInputPorts CreatePlayerInputPorts(ProjectHero.Logic.Ids.ControllerId controller)
+        public Input.ViewInputPorts CreatePlayerInputPorts(ControllerId controller)
         {
             if (_simulation == null) throw new LogicDefinitionException("VIEW_SIMULATION_NOT_CREATED", AdapterName);
-            var port = new Input.RuntimeViewLogicPort(_simulation, controller, () => _paused || Clock.IsPaused || _stopped);
+            var port = CreatePlayerPort(controller);
             return new Input.ViewInputPorts(port, new Input.ViewCommandFactory(port));
+        }
+
+        private Input.RuntimeViewLogicPort CreatePlayerPort(ControllerId controller)
+        {
+            if (IsAwaitingAiDecision || _backgroundFailed)
+                throw new LogicDefinitionException("VIEW_AI_THINKING", AdapterName);
+            var port = new Input.RuntimeViewLogicPort(_simulation, controller, () => _paused || Clock.IsPaused || _stopped);
+            _playerPorts.Add(port);
+            return port;
         }
 
         // Binding is explicit and can only happen before initialization. Shadow has no such capability.
@@ -156,11 +184,18 @@ namespace ProjectHero.Core.Compatibility.Runtime
                 throw new LogicDefinitionException(seedError, source.SourceName);
 
             var assemblySource = source as INewBattleAssemblySource;
+            var encounter = _seed.Definition.FindEncounter(_seed.EncounterId);
             _simulation = assemblySource == null
-                ? (_seed.Definition.FindEncounter(_seed.EncounterId).TurnSubmission != null
+                ? (encounter.TurnSubmission != null
                     ? ProductionBattleComposition.Create(_seed.Definition, _seed.EncounterId, _seed.RuntimeInputs)
                     : BattleSimulation.Create(_seed.Definition, _seed.EncounterId, _seed.RuntimeInputs))
                 : BattleSimulation.Create(_seed.Definition, _seed.EncounterId, _seed.RuntimeInputs, assemblySource.BuildNewAssembly(_seed));
+            // Only the built-in managed composition is transferred to a worker. A custom source
+            // can supply observers and phase adapters that are bound to the Unity thread.
+            _forecastControllers = assemblySource == null && encounter.TurnSubmission != null
+                ? encounter.Controllers.Where(c => c.SourceKind == CommandSourceKind.Ai && c.AiPolicy != AiPolicyKind.Legacy)
+                    .Select(c => c.ControllerId).ToArray()
+                : Array.Empty<ControllerId>();
             assemblySource?.AttachNewSimulation(_simulation);
             _recorder = new ReplayRecorder(_simulation);
             try
@@ -176,9 +211,14 @@ namespace ProjectHero.Core.Compatibility.Runtime
             }
         }
 
-        public void AdvanceFrame(BattleFrameDelta delta)
+        public void AdvanceFrame(BattleFrameDelta delta) => AdvanceFrame(delta, allowBackground: false);
+
+        internal void AdvanceRuntimeFrame(BattleFrameDelta delta) => AdvanceFrame(delta, allowBackground: true);
+
+        private void AdvanceFrame(BattleFrameDelta delta, bool allowBackground)
         {
-            if (!_initialized || _stopped || _simulation == null) return;
+            if (!_initialized || (_stopped && !IsAwaitingAiDecision) || _simulation == null) return;
+            using var frameSample = AdvanceFrameMarker.Auto();
 
             _advanceCallCount++;
             _context?.Observer?.OnDriverFrame(delta.DeltaTime);
@@ -188,14 +228,22 @@ namespace ProjectHero.Core.Compatibility.Runtime
             if (!delta.TimeScaleIsolated)
                 throw new LogicDefinitionException("NEW_DRIVER_REQUIRES_UNSCALED_DELTA_TIME", delta.ToString());
 
-            if (_paused || delta.IsPaused || Clock.IsPaused) { _accumulator = 0; return; }
+            int advancedThisFrame = 0;
+            if (IsAwaitingAiDecision)
+            {
+                // The running task owns the simulation. Keep rendering the last published Tick
+                // without turning time spent thinking into a burst of catch-up Ticks.
+                if (!_backgroundStep.IsCompleted || !PublishBackgroundStep()) return;
+                advancedThisFrame = 1;
+            }
+
+            if (_stopped || _paused || delta.IsPaused || Clock.IsPaused) { _accumulator = 0; return; }
             if (float.IsNaN(delta.DeltaTime) || float.IsInfinity(delta.DeltaTime) || delta.DeltaTime < 0)
                 throw new LogicDefinitionException("NEW_DRIVER_FRAME_TIME_INVALID", delta.ToString());
 
             _accumulator += delta.DeltaTime;
             const double secondsPerTick = 1d / TicksPerSecond;
 
-            int advancedThisFrame = 0;
             while (_accumulator + 1e-9 >= secondsPerTick && advancedThisFrame < MaxTicksPerFrame)
             {
                 _accumulator = Math.Max(0, _accumulator - secondsPerTick);
@@ -205,34 +253,89 @@ namespace ProjectHero.Core.Compatibility.Runtime
                 _recorder.CaptureBeforeStep();
                 var batch = _simulation.CommandIngress.FreezeTick(tick);
                 _context?.Observer?.OnFrozenBatch(batch);
-                StepResult result = _simulation.Step(tick, batch);
-                _lastStatus = result.Status;
-                if (result.Status == StepStatus.AlreadyEnded)
+                if (allowBackground && MightEvaluateAiForecast(tick, batch))
                 {
-                    _stopped = true;
-                    _accumulator = 0;
-                    break;
+                    foreach (var port in _playerPorts) port.HoldCommittedProjection();
+                    _heldSnapshot = _simulation.CurrentSnapshot;
+                    var simulation = _simulation;
+                    _backgroundStep = Task.Run(() => RunStep(simulation, tick, batch));
+                    return;
                 }
-                _ticksAdvanced++;
-                _recorder.RecordCommittedStep(result);
-                _context?.Observer?.OnCommittedStep(_simulation, tick, result);
-                CaptureEventNames(result);
-                _view?.Consume(result.Events, result.Snapshot);
-                if (_hudPort != null) Clock.Observe(_hudPort.DecisionSnapshot, _hudPort.CurrentWindow, _hudPort.HudPreviews, result.Events);
-
-                // 调用计数只记录"真的推进过一次"的 Step；暂停时不进入本循环。
-                _context?.Observer?.OnSimulationStep(result.Status);
-                if (result.Status == StepStatus.BattleEnded)
-                {
-                    Clock.End();
-                    _stopped = true;
-                    _accumulator = 0;
-                    break;
-                }
-                if (Clock.IsPaused || _paused) { _accumulator = 0; break; }
+                if (!PublishStep(RunStep(_simulation, tick, batch))) break;
             }
 
             // Retain all accumulated time. Limiting work per frame must not discard elapsed ticks.
+        }
+
+        private bool MightEvaluateAiForecast(long tick, FrozenCommandBatch batch)
+        {
+            if (_forecastControllers.Length == 0) return false;
+            // Production opens on a player unit when the scene binds a player HUD.
+            if (tick == 0 && _hudPort != null && batch.Count == 0) return false;
+            var window = _simulation.CurrentTurnWindow;
+            if (tick % AiTacticalPolicy.OrdinaryThinkInterval == 0 && (window == null || IsForecastUnit(window.OwnerUnitId)))
+                return true;
+
+            // A new command or a plan starting this Tick can publish a reaction before decision delivery.
+            if (batch.Count != 0) return true;
+            var snapshot = _simulation.CurrentSnapshot;
+            return snapshot.ReactionOpportunities.Any(r => r.OpenOptionCount > 0 && IsForecastUnit(new UnitId(r.DefenderUnitId)))
+                || snapshot.Plans.Any(plan => plan.State <= (int)ActionPlanState.Locked && plan.StartTick <= tick
+                    && _seed.Definition.FindAction(new ActionSpecId(plan.ActionSpecId))?.Type == ActionType.Attack);
+        }
+
+        private bool IsForecastUnit(UnitId unit) => _forecastControllers.Any(id => _simulation.CommandAuthority.CanControl(id, unit));
+
+        private static StepResult RunStep(BattleSimulation simulation, long tick, FrozenCommandBatch batch)
+        {
+            using var stepSample = StepMarker.Auto();
+            return simulation.Step(tick, batch);
+        }
+
+        private bool PublishBackgroundStep()
+        {
+            StepResult result;
+            try { result = _backgroundStep.GetAwaiter().GetResult(); }
+            catch
+            {
+                _backgroundFailed = true;
+                _replayRecordingError = "REPLAY_BACKGROUND_STEP_FAILED";
+                _stopped = true;
+                Clock.End();
+                throw;
+            }
+            finally { _backgroundStep = null; }
+
+            foreach (var port in _playerPorts) port.ReleaseCommittedProjection();
+            _heldSnapshot = null;
+            bool canAdvance = PublishStep(result);
+            if (_stopAfterBackgroundStep)
+            {
+                _stopAfterBackgroundStep = false;
+                FinishStop(_deferredStopReason);
+                return false;
+            }
+            return canAdvance;
+        }
+
+        private bool PublishStep(StepResult result)
+        {
+            _lastStatus = result.Status;
+            if (result.Status != StepStatus.AlreadyEnded)
+            {
+                _ticksAdvanced++;
+                _recorder.RecordCommittedStep(result);
+                _context?.Observer?.OnCommittedStep(_simulation, result.Snapshot.Tick, result);
+                CaptureEventNames(result);
+                _view?.Consume(result.Events, result.Snapshot);
+                if (_hudPort != null) Clock.Observe(_hudPort.DecisionSnapshot, _hudPort.CurrentWindow, _hudPort.HudPreviews, result.Events);
+                _context?.Observer?.OnSimulationStep(result.Status);
+            }
+            if (result.Status == StepStatus.BattleEnded) Clock.End();
+            if (result.Status != StepStatus.Advanced) _stopped = true;
+            if (!_stopped && !Clock.IsPaused && !_paused) return true;
+            _accumulator = 0;
+            return false;
         }
 
         private void CaptureEventNames(StepResult result)
@@ -255,6 +358,20 @@ namespace ProjectHero.Core.Compatibility.Runtime
             if (_stopCallCount > 0) return;
             _stopCallCount++;
             _stopped = true;
+            if (IsAwaitingAiDecision)
+            {
+                _replayRecordingError = "REPLAY_EXTERNAL_LIFECYCLE_STOP_UNRECORDED";
+                _stopAfterBackgroundStep = true;
+                _deferredStopReason = reason;
+                Clock.End();
+                return;
+            }
+            FinishStop(reason);
+        }
+
+        private void FinishStop(string reason)
+        {
+            if (_backgroundFailed) return;
             if (_simulation != null && !_simulation.IsEnded)
             {
                 // Teardown is an external lifecycle request, not a recorded Player command or regenerated AI fact.
@@ -292,13 +409,34 @@ namespace ProjectHero.Core.Compatibility.Runtime
             _releasedReplay = null;
             _replayRecordingError = null;
             _paused = false;
-            _hudPort = null; Clock.Reset();
-            if (_simulation != null)
-            {
-                _simulation.Dispose();
-                _simulation = null;
-            }
+            Clock.Reset();
+            ReleaseSimulationOwnership();
             _recentEventNames.Clear();
+        }
+
+        private void ReleaseSimulationOwnership()
+        {
+            var simulation = _simulation;
+            var pending = _backgroundStep;
+            _simulation = null;
+            _backgroundStep = null;
+            _heldSnapshot = null;
+            _backgroundFailed = false;
+            _stopAfterBackgroundStep = false;
+            _deferredStopReason = null;
+            _forecastControllers = Array.Empty<ControllerId>();
+            _hudPort = null;
+            _playerPorts.Clear();
+            if (pending == null) simulation?.Dispose();
+            else
+            {
+                // Scene unload must not join the worker or send its eventual events to a destroyed view.
+                _ = pending.ContinueWith(completed =>
+                {
+                    _ = completed.Exception;
+                    simulation.Dispose();
+                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            }
         }
     }
 }

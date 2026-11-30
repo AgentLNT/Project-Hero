@@ -51,13 +51,15 @@ namespace ProjectHero.Core.Compatibility.Runtime
             OwnsTopLevelClock = true;
         }
         private void Start() { if (_autoStart && enabled && OwnsTopLevelClock) StartBattle(_requestedMode); }
-        private void Update() => AdvanceFrame(Time.unscaledDeltaTime);
-        private void AdvanceFrame(float unscaledSeconds)
+        private void Update() => AdvanceFrame(Time.unscaledDeltaTime, runtimeFrame: true);
+        private void AdvanceFrame(float unscaledSeconds, bool runtimeFrame)
         {
             if (!OwnsTopLevelClock || !BattleCreated) return;
             (_viewConsumerSlot as IBattleDiagnosticFrameConsumer)?.AdvanceDiagnostics(unscaledSeconds);
-            if (IsStopped) return;
-            _newDriver.AdvanceFrame(new BattleFrameDelta(unscaledSeconds, IsPaused, true));
+            if (IsStopped && !_newDriver.IsAwaitingAiDecision) return;
+            var delta = new BattleFrameDelta(unscaledSeconds, IsPaused, true);
+            if (runtimeFrame) _newDriver.AdvanceRuntimeFrame(delta);
+            else _newDriver.AdvanceFrame(delta);
         }
         public bool TrySetRequestedMode(BattleRuntimeMode mode, out string rejection)
         {
@@ -121,7 +123,7 @@ namespace ProjectHero.Core.Compatibility.Runtime
         }
         public void SetPaused(bool paused) { _systemPaused = paused; _newDriver.SetPaused(paused); }
         public void TogglePaused() => SetPaused(!IsPaused);
-        public void DriveFrameForTests(float deltaTime, float unscaledDeltaTime) => AdvanceFrame(unscaledDeltaTime);
+        public void DriveFrameForTests(float deltaTime, float unscaledDeltaTime) => AdvanceFrame(unscaledDeltaTime, runtimeFrame: false);
         private void OnDestroy() { StopBattle("BOOTSTRAP_DESTROYED"); ReleaseBattle(); OwnsTopLevelClock = false; }
         public static string DescribePath(Component component)
         {

@@ -22,8 +22,30 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         private DecisionSnapshot _decision;
         private IReadOnlyList<AdrenalineLedgerSnapshot> _adrenaline;
         private IReadOnlyList<ReactionOpportunitySnapshot> _reactions;
+        private LogicSnapshot _heldSnapshot;
+        private HudPreviewService _heldPreviews;
+        private long _heldTick;
+
+        internal void HoldCommittedProjection()
+        {
+            RefreshProjection();
+            _heldTick = _simulation.Tick;
+            _heldPreviews = _simulation.HudPreviewFor(ControllerId);
+            _heldSnapshot = _projectedSnapshot;
+        }
+
+        internal void ReleaseCommittedProjection()
+        {
+            _heldSnapshot = null;
+            _heldPreviews = null;
+        }
+
+        public bool IsAwaitingAiDecision => _heldSnapshot != null;
+        private LogicSnapshot Snapshot => _heldSnapshot ?? _simulation.CurrentSnapshot;
+
         private void RefreshProjection()
         {
+            if (IsAwaitingAiDecision) return;
             if (ReferenceEquals(_projectedSnapshot, _simulation.CurrentSnapshot) && _decision != null) return;
             var current = _simulation.CurrentSnapshot;
             var decision = _simulation.DecisionSnapshotFor(ControllerId);
@@ -42,18 +64,18 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
                 throw new LogicDefinitionException("VIEW_PLAYER_CONTROLLER_INVALID", controller.Value);
             ControllerId = controller; _paused = paused;
         }
-        public long CurrentTick => _simulation.Tick;
-        public long ScheduleRevision => _simulation.ScheduleRevision;
-        public bool IsBattleEnded => _simulation.IsEnded || _simulation.IsDisposed;
-        public bool IsPaused => _paused();
+        public long CurrentTick => IsAwaitingAiDecision ? _heldTick : _simulation.Tick;
+        public long ScheduleRevision => IsAwaitingAiDecision ? _decision.ScheduleRevision : _simulation.ScheduleRevision;
+        public bool IsBattleEnded => IsAwaitingAiDecision ? _heldSnapshot.BattleEnd.IsEnded : _simulation.IsEnded || _simulation.IsDisposed;
+        public bool IsPaused => IsAwaitingAiDecision || _paused();
         public ControllerId ControllerId { get; }
         public DecisionSnapshot DecisionSnapshot { get { RefreshProjection(); return _decision; } }
-        public HudPreviewService HudPreviews => _simulation.HudPreviewFor(ControllerId);
-        public ConcurrentActionSnapshot ConcurrentAction => _simulation.CurrentSnapshot.ConcurrentAction;
+        public HudPreviewService HudPreviews => _heldPreviews ?? _simulation.HudPreviewFor(ControllerId);
+        public ConcurrentActionSnapshot ConcurrentAction => Snapshot.ConcurrentAction;
         public long LastSubmittedOrdinal { get; private set; }
         public ViewCommandReceipt ReceiptFor(long targetTick, long ordinal, ProjectHero.Logic.Events.EventBatch events)
         {
-            if (events.Tick != targetTick) return null;
+            if (IsAwaitingAiDecision || events.Tick != targetTick) return null;
             foreach (var rejected in _simulation.LastCommandSet.IngressRejections)
                 if (rejected.ControllerId == ControllerId && rejected.ProducerOrdinal == ordinal)
                     return new ViewCommandReceipt(targetTick, ordinal, false, rejected.ReasonCode);
@@ -67,12 +89,12 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
             }
             return null;
         }
-        public WindowId? OpenWindowId => _simulation.CurrentSnapshot.WindowManager.Windows.FindOpenWindow();
+        public WindowId? OpenWindowId => Snapshot.WindowManager.Windows.FindOpenWindow();
         public TurnWindowSnapshot CurrentWindow
         {
             get
             {
-                foreach (var window in _simulation.CurrentSnapshot.WindowManager.Windows)
+                foreach (var window in Snapshot.WindowManager.Windows)
                     if (window.IsOpen) return window;
                 return null;
             }
@@ -86,6 +108,7 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         }
         public bool TryGetOwnTerminalPlan(ActionPlanId id, out ActionPlanSnapshot snapshot)
         {
+            if (IsAwaitingAiDecision) { snapshot = null; return false; }
             var plan = _simulation.ScheduleAuthority.Registry.Find(id);
             if (plan == null || !plan.IsTerminal || !_simulation.CommandAuthority.CanControl(ControllerId, plan.OwnerUnitId))
             { snapshot = null; return false; }
@@ -93,6 +116,7 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         }
         public IReadOnlyList<GridPoint> DodgeDestinations(ReactionOpportunityId opportunity, ActionSpecId action)
         {
+            if (IsAwaitingAiDecision) return Array.Empty<GridPoint>();
             foreach (var unit in DecisionSnapshot.ControlledUnitIds)
                 foreach (var candidate in _simulation.AiReactionOpportunities.PublishedOpportunitiesFor(unit, CurrentTick))
                     if (candidate.ReactionOpportunityId == opportunity)
@@ -103,6 +127,7 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         }
         public DodgeCancellationPreview PreviewDodge(ReactionOpportunityId id, ActionSpecId action, GridPoint destination, long? startTick = null)
         {
+            if (IsAwaitingAiDecision) return new DodgeCancellationPreview("VIEW_AI_THINKING", Array.Empty<ActionPlanId>());
             ReactionOpportunitySnapshot opportunity = null;
             foreach (var item in ReactionOpportunitiesOf(ControllerId))
                 if (item.ReactionOpportunityId == id.Value) opportunity = item;
@@ -163,6 +188,7 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         }
         public string DescribeDodgeDestinationRejection(UnitId defender, ActionSpecId specId, GridPoint destination)
         {
+            if (IsAwaitingAiDecision) return "VIEW_AI_THINKING";
             if (!_simulation.CommandAuthority.CanControl(ControllerId, defender)) return "ISSUER_CANNOT_CONTROL_UNIT";
             var spec = _simulation.Definition.FindAction(specId);
             if (!(spec?.Payload is DodgePayloadSpec)) return "REACTION_ACTION_NOT_DODGE";
@@ -176,6 +202,7 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         public string DescribeDodgeDestinationRejectionForOpportunity(ReactionOpportunityId id,
             UnitId defender, ActionSpecId specId, GridPoint destination)
         {
+            if (IsAwaitingAiDecision) return "VIEW_AI_THINKING";
             foreach (var opportunity in ReactionOpportunitiesOf(ControllerId))
             {
                 if (opportunity.ReactionOpportunityId != id.Value || opportunity.DefenderUnitId != defender.Value) continue;
@@ -201,6 +228,7 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         }
         public ScheduleEditTransactionResult Preview(IReadOnlyList<ScheduleEditOperation> operations)
         {
+            if (IsAwaitingAiDecision) return ScheduleEditTransactionResult.Rejected("VIEW_AI_THINKING", ScheduleRevision);
             foreach (var operation in operations)
             {
                 UnitId owner;

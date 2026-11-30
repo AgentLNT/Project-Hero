@@ -93,6 +93,36 @@ namespace ProjectHero.Tests.PlayMode
             KeyboardState(); yield return null; KeyboardState("Space"); yield return null;
             Assert.That(view.Clock.State, Is.EqualTo(BattleClockState.Running)); KeyboardState(); yield return null;
         }
+        [UnityTest] public IEnumerator FrameProbeReportsFramesDuringSystemPauseAndResumesWithTheBattle()
+        {
+            yield return LoadMainScene();
+            var probe = Bootstrap.GetComponent<BattleFrameProbe>();
+            Assert.That(probe, Is.Not.Null);
+            Assert.That(Field(probe, "_visible"), Is.False);
+
+            Bootstrap.SetPaused(true);
+            long pausedTick = Bootstrap.NewDriver.CurrentSnapshot.Tick;
+            KeyboardState("F8");
+            yield return new WaitForSecondsRealtime(.35f);
+            Assert.That((string)Field(probe, "_summary"), Does.Contain("FPS")
+                .And.Contain($"SystemPaused    Tick: {pausedTick}    HUD refresh: {pausedTick}"));
+            Assert.That(Bootstrap.NewDriver.CurrentSnapshot.Tick, Is.EqualTo(pausedTick));
+
+            KeyboardState();
+            Bootstrap.Clock.AutoPauseOwnWindow = false;
+            Bootstrap.Clock.AutoPauseThreat = false;
+            Bootstrap.SetPaused(false);
+            Bootstrap.NewDriver.ResumeTactically();
+            yield return new WaitForSecondsRealtime(.35f);
+            Assert.That(Bootstrap.NewDriver.CurrentSnapshot.Tick, Is.GreaterThan(pausedTick));
+            Assert.That((string)Field(probe, "_summary"), Does.Contain("Running    Tick:"));
+
+            KeyboardState("F8");
+            yield return null;
+            Assert.That(Field(probe, "_visible"), Is.False);
+            KeyboardState();
+        }
+
         [UnityTest] public IEnumerator MainScenePausesPlansMultipleActionsAndExecutesHeavyAcrossWindow()
         {
             yield return LoadMainScene(); var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>();

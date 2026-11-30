@@ -40,7 +40,8 @@ namespace ProjectHero.UnityView
         public bool ConcurrentPending => _stagedConcurrentWindow != 0 || _concurrentOrdinal != 0;
         public bool PauseForConcurrentReceipt { get; private set; }
         public void AcknowledgeConcurrentPause() => PauseForConcurrentReceipt = false;
-        public bool CanPlan => _ports != null && !_ports.Logic.IsBattleEnded
+        public bool IsAwaitingAiDecision => _ports?.Logic is RuntimeViewLogicPort port && port.IsAwaitingAiDecision;
+        public bool CanPlan => _ports != null && !_ports.Logic.IsBattleEnded && !IsAwaitingAiDecision
             && (!_ports.Logic.IsPaused || _clock?.State == BattleClockState.TacticalPlanning);
         public void BindClock(BattleClockController clock) => _clock = clock;
         public HudFacts Facts
