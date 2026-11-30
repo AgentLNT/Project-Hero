@@ -226,5 +226,25 @@ namespace ProjectHero.Logic.Simulation
             return copy;
         }
         internal bool HudHasRecurringWindows => _assembly.TurnWindowSchedule is ProductionBattleComposition;
+
+        // On an isolated forecast copy, only window phases can change the result in this idle state.
+        internal bool CanProjectIdleWindows => HudHasRecurringWindows
+            && _dynamicSpawns.Count == 0 && _windowManager.ScheduledWindowCount == 0
+            && _scheduleAuthority.Registry.ActivePlans.Count == 0 && _reactionSystem.ActiveOpportunities.Count == 0
+            && _units.All(unit => unit.IsCombatEffective && unit.StateMachine.CurrentState == UnitState.Idle
+                && !unit.StateMachine.HasFiniteEndTick && unit.ForcedMotion == null && _buffSystem.ActiveEffectsOf(unit.UnitId).Count == 0)
+            && EvaluateConfiguredResultCode() == null;
+
+        internal void AdvanceIdleWindow(long limit)
+        {
+            long tick = _tick + 1;
+            // While a window accepts submissions, the next change is its expiry at EndTick - 1.
+            if (_windowManager.CurrentWindow is { IsAcceptingSubmissions: true } current)
+                tick = Math.Min(limit, Math.Max(tick, current.EndTick - 1));
+            _eventTick = tick;
+            OpenDueWindows(tick);
+            CloseRequestedWindowAndScheduleNext(tick);
+            _tick = tick;
+        }
     }
 }

@@ -9,6 +9,7 @@ namespace ProjectHero.UnityView
     public sealed class GridView : MonoBehaviour
     {
         [SerializeField, Min(0.001f)] private float _sideLength = 1;
+        internal float SideLength => _sideLength;
         private GridBoundaryDefinition _boundary;
         private Mesh _backdropMesh;
         private Material _backdropMaterial;
@@ -18,8 +19,14 @@ namespace ProjectHero.UnityView
         private GameObject _attackPreview;
         /// <summary>Presentation-only mouse direction mapping; Logic still uses the canonical integer direction tables.</summary>
         public static GridDirection DirectionTo(GridPoint from, GridPoint to)
+            => DirectionAlong(to.X - from.X, to.Y - from.Y);
+
+        public static GridDirection DirectionTo(GridPoint from, TrianglePoint to)
+            => DirectionAlong(to.X - from.X, to.Y - from.Y + to.T / 3f);
+
+        private static GridDirection DirectionAlong(float dx, float dy)
         {
-            float angle = Mathf.Atan2((to.Y - from.Y) * Mathf.Sqrt(3), to.X - from.X) * Mathf.Rad2Deg;
+            float angle = Mathf.Atan2(dy * Mathf.Sqrt(3), dx) * Mathf.Rad2Deg;
             return (GridDirection)((Mathf.RoundToInt(angle / 30f) + GridDirectionInfo.DirectionCount) % GridDirectionInfo.DirectionCount);
         }
         public void ShowAttackPreview(IReadOnlyList<TrianglePoint> triangles)
@@ -96,6 +103,28 @@ namespace ProjectHero.UnityView
             if (plane.Raycast(ray, out float distance))
             { cell = WorldToGrid(ray.GetPoint(distance)); return _boundary == null || _boundary.Contains(cell); }
             cell = default; return false;
+        }
+
+        public bool TryPickTriangle(Ray ray, out TrianglePoint triangle)
+        {
+            var plane = new Plane(transform.up, transform.position);
+            triangle = default;
+            if (!plane.Raycast(ray, out float distance)) return false;
+            Vector3 local = transform.InverseTransformPoint(ray.GetPoint(distance));
+            float x = local.x / (_sideLength * 0.5f);
+            float y = local.z / (_sideLength * Mathf.Sqrt(3) * 0.5f);
+            int row = Mathf.FloorToInt(y);
+            int parity = row & 1;
+            int left = Mathf.FloorToInt((x - parity) * 0.5f) * 2 + parity;
+            float height = y - row;
+            // Upward triangles start on the lower row. The gaps between them belong to the upper row.
+            triangle = x >= left + height && x <= left + 2 - height
+                ? new TrianglePoint(left + 1, row, 1)
+                : new TrianglePoint(x < left + height ? left : left + 2, row + 1, -1);
+            return _boundary == null
+                || (_boundary.Contains(new GridPoint(triangle.X - 1, triangle.Y))
+                    && _boundary.Contains(new GridPoint(triangle.X + 1, triangle.Y))
+                    && _boundary.Contains(new GridPoint(triangle.X, triangle.Y + triangle.T)));
         }
     }
 }

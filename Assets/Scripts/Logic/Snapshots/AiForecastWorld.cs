@@ -28,6 +28,13 @@ namespace ProjectHero.Logic.Simulation
             return new Snapshots.AiForecastWorld(decision, template, () => template.CopyHudWorld(visible));
         }
 
+        internal IReadOnlyList<Snapshots.UnitSnapshot> ProjectIdleUnitsThrough(long horizon)
+        {
+            // Keep the final window-driven resource resets without building a full snapshot at each idle Tick.
+            while (_tick < horizon) AdvanceIdleWindow(horizon);
+            return BuildUnitSnapshots();
+        }
+
         // Called only on an already sanitized forecast world. Admit the proposed reply through
         // a real next Step, including window resets, without replaying the whole attack prefix.
         internal string PreviewAiDefenseReply(ControllerId controller, CommandRequest request)
@@ -327,8 +334,17 @@ namespace ProjectHero.Logic.Snapshots
             bool valueControl = settings?.ValueScalarControl == true && world.Definition.Rules.ScalarImpact != null;
             long firstHit = -1;
             var expiries = new Dictionary<long, long>();
+            IReadOnlyList<UnitSnapshot> finalUnits = null;
             while (!world.IsEnded && world.Tick < horizon)
             {
+                // Sequence and sampling forecasts still need Tick-level outputs. A pending reply can
+                // also add a future plan; wait until all scheduled commands have been processed.
+                if (followUp == null && settings?.Sampling == null && (request == null || world.Tick >= request.TargetTick)
+                    && responsePlans.Count == responses.Length && world.CanProjectIdleWindows)
+                {
+                    finalUnits = world.ProjectIdleUnitsThrough(horizon);
+                    break;
+                }
                 var before = world.CurrentSnapshot.Units.Where(u => hostile.Contains(u.UnitId)).Sum(u => (long)u.HealthQ10);
                 long tick = world.Tick + 1;
                 var result = world.Step(tick, world.CommandIngress.FreezeTick(tick));
@@ -482,7 +498,7 @@ namespace ProjectHero.Logic.Snapshots
             var replyPlan = replyPlanId == 0 ? null : world.AiActionPlanLookup.FindPlan(new ActionPlanId(replyPlanId));
             if (reply != null && !world.IsEnded) complete &= replyPlan?.IsTerminal == true;
             if(pressure && !world.IsEnded)complete &= responsePlans.Count==responses.Length && responsePlans.All(id=>world.AiActionPlanLookup.FindPlan(new ActionPlanId(id))?.IsTerminal==true);
-            return new AiActionForecast(null, horizon, world.CurrentSnapshot.Units, firstHit, interrupted.Count, clashes.Count, start, impact, end,
+            return new AiActionForecast(null, horizon, finalUnits ?? world.CurrentSnapshot.Units, firstHit, interrupted.Count, clashes.Count, start, impact, end,
                 complete ? AiForecastCoverage.Complete : AiForecastCoverage.Uncovered, world.Tick,
                 Math.Max(candidatePlan?.EndTick ?? 0, replyPlan?.EndTick ?? 0), candidatePlan == null ? 0 : (int)candidatePlan.TerminationReason)
                 { ResourceExpiries = expiries.OrderBy(p => p.Key).Select(p => new AiResourceExpiry(p.Key, p.Value)).ToArray(),

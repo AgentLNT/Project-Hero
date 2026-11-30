@@ -114,10 +114,12 @@ namespace ProjectHero.Logic.Definitions
         IReadOnlyList<DynamicUnitSpawnDefinition> DynamicSpawns = null)
     {
         public IReadOnlyList<GridPoint> StaticWalls { get; init; }
+        public bool UseTriangleOccupancy { get; init; }
 
         public void WriteHashComponents(CanonicalHashWriter writer)
         {
             writer.Write("encounter.id", EncounterId.Value ?? string.Empty);
+            if (UseTriangleOccupancy) writer.Write("encounter.occupancy_protocol", "triangle-interior-v1");
             if (StaticWalls != null && StaticWalls.Count > 0)
             {
                 var cells = new List<GridPoint>(new HashSet<GridPoint>(StaticWalls));

@@ -37,6 +37,9 @@ namespace ProjectHero.Authoring
             var slots = new List<EncounterUnitSlot>(encounter.Slots);
             var controllers = (encounter.Controllers ?? Array.Empty<ControllerBinding>()).ToDictionary(binding => binding.ControllerId);
             var addedSlots = new HashSet<EncounterSlotId>();
+            var volumes = new SortedDictionary<string, VolumeSpec>(StringComparer.Ordinal);
+            foreach (var volume in source.Volumes) volumes.Add(volume.VolumeSpecId.Value, volume);
+            bool triangleOccupancy = encounter.UseTriangleOccupancy;
             bool hasObjects = false;
 
             foreach (var placement in placements)
@@ -60,6 +63,17 @@ namespace ProjectHero.Authoring
                 else
                     units[unit.UnitDefinitionId.Value] = unit;
 
+                if (placement.Volume is { } volume)
+                {
+                    string volumeId = volume.VolumeSpecId.Value;
+                    triangleOccupancy = true;
+                    if (volume.VolumeSpecId != unit.VolumeSpecId || DefinitionIdValidation.ValidateFormat(volumeId) != null
+                        || VolumeFootprint.ValidateDirectionsTable(volume.Directions) != null)
+                        errors.Add("UNIT_PROFILE_VOLUME_INVALID", volumeId, placement.SlotId.Value);
+                    else if (volumes.TryGetValue(volumeId, out var existing) && !SameVolume(existing, volume))
+                        errors.Add("UNIT_PROFILE_VOLUME_ID_DUPLICATE", volumeId, placement.SlotId.Value);
+                    else volumes[volumeId] = volume;
+                }
                 hasObjects |= !unit.Traits.IsCombatant;
                 var faction = unit.Traits.IsCombatant ? placement.FactionId : EnvironmentFaction;
                 slots.Add(new EncounterUnitSlot(placement.SlotId, unit.UnitDefinitionId, faction, placement.Position, placement.Facing));
@@ -96,16 +110,16 @@ namespace ProjectHero.Authoring
             encounter = encounter with
             {
                 Slots = BattleDefinitionAssembler.CanonicalizeSlots(slots).AsReadOnly(),
-                Controllers = BattleDefinitionAssembler.CanonicalizeControllers(controllers.Values).AsReadOnly()
+                Controllers = BattleDefinitionAssembler.CanonicalizeControllers(controllers.Values).AsReadOnly(),
+                UseTriangleOccupancy = triangleOccupancy
             };
-            var volumes = source.Volumes.ToDictionary(volume => volume.VolumeSpecId.Value, StringComparer.Ordinal);
             BattleDefinitionValidator.ValidateFactionModel(factions.Factions, factions.Relations, errors);
             BattleDefinitionValidator.ValidateUnits(units,
                 source.ActionSets.ToDictionary(set => set.ActionSetId.Value, StringComparer.Ordinal), errors, volumes);
             BattleDefinitionValidator.ValidateEncounter(encounter, factions, errors);
             if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
 
-            var grid = new LogicGrid(encounter.GridBoundary, encounter.StaticWalls);
+            var grid = new LogicGrid(encounter.GridBoundary, encounter.StaticWalls, encounter.UseTriangleOccupancy);
             long unitId = 0;
             foreach (var slot in encounter.Slots)
             {
@@ -122,18 +136,26 @@ namespace ProjectHero.Authoring
             var actions = BuildAuthoredUnitActions(source, hasObjects, errors);
             if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
             var orderedUnits = ToUnitList(units).AsReadOnly();
+            var orderedVolumes = ToValueList(volumes).AsReadOnly();
             var encounters = Array.AsReadOnly(source.Encounters.Select(value => value.EncounterId == encounterId ? encounter : value).ToArray());
             var definition = source with
             {
-                Units = orderedUnits, Actions = actions, Encounters = encounters, FactionModel = factions,
+                Units = orderedUnits, Actions = actions, Encounters = encounters, FactionModel = factions, Volumes = orderedVolumes,
                 PriorReplayDefinition = source,
                 BattleDefinitionHashValue = BattleDefinitionHash.Compute(source.RulesVersion, source.TicksPerSecond,
                     LegacyIdMigrationManifest.LibraryVolumes.Count, source.Rules, source.ConcurrentAction, source.ReactionRules,
                     source.AdrenalineRules, factions, source.DamageChannels, source.ImpactProfiles, orderedUnits,
-                    actions, source.AttackPatterns, source.Volumes, source.MovementPatterns, source.ActionSets,
+                    actions, source.AttackPatterns, orderedVolumes, source.MovementPatterns, source.ActionSets,
                     source.StatusEffects, encounters, source.DefaultDynamicSpawnPolicy)
             };
             return BattleDefinitionBuildResult.Success(definition, null);
+        }
+
+        private static bool SameVolume(VolumeSpec first, VolumeSpec second)
+        {
+            for (int i = 0; i < first.Directions.Count; i++)
+                if (!first.Directions[i].Triangles.SequenceEqual(second.Directions[i].Triangles)) return false;
+            return true;
         }
 
         private static IReadOnlyList<ActionSpec> BuildAuthoredUnitActions(BattleDefinition source,

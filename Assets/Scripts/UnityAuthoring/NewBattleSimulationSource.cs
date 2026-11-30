@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ProjectHero.Authoring;
 using ProjectHero.Authoring.Compatibility;
 using ProjectHero.Core.Compatibility.Runtime;
@@ -89,7 +90,15 @@ namespace ProjectHero.Core.Compatibility.Authoring
                     if (!authored.Succeeded) { _error = "NEW_SOURCE_UNIT_INVALID|" + string.Join(",", authored.ErrorKeys()); return; }
                     definition = authored.Definition;
                 }
-                _seed = new BattleSimulationSeed(definition, encounterId, inputs, "Independent New authoring; explicit unit definitions");
+                var visuals = new Dictionary<UnitDefinitionId, GameObject>();
+                foreach (var slot in _authoredUnits ?? Array.Empty<BattleUnitScenePlacement>())
+                {
+                    var profile = slot?.Profile;
+                    if (profile != null && profile.VisualPrefab != null)
+                        visuals[new UnitDefinitionId(profile.DefinitionId)] = profile.VisualPrefab;
+                }
+                _seed = new BattleSimulationSeed(definition, encounterId, inputs,
+                    "Independent New authoring; explicit unit definitions", visuals);
                 _error = _seed.Validate();
             }
             catch (Exception error) { _error = "NEW_SOURCE_BUILD_FAILED|" + error.GetType().Name + "|" + error.Message; }

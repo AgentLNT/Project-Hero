@@ -98,6 +98,25 @@ namespace ProjectHero.Authoring.Tests
                 Is.EqualTo(rig.Sim.CurrentSnapshot.Units.Select(u => (u.UnitId, u.HealthQ10, u.X, u.Y, u.State))));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void IdleForecastTailMatchesRealWindowAndUnitStateThroughHorizon(bool submitGuard)
+        {
+            const int horizon = 360;
+            using var rig = new Rig(horizon);
+            var guard = submitGuard ? AiTacticalCandidateBuilder.Ordinary(rig.Context).First(c => c.Type == ActionType.Guard) : null;
+            var forecast = rig.Predict(guard);
+            if (guard != null)
+                Assert.That(rig.Sim.CommandIngress.FindEntry(rig.Context.ControllerId).Submit(guard.Request), Is.Null);
+            for (long tick = 1; tick <= horizon; tick++)
+                rig.Sim.Step(tick, rig.Sim.CommandIngress.FreezeTick(tick));
+
+            Assert.That(forecast.RejectionCode, Is.Null);
+            Assert.That(forecast.Coverage, Is.EqualTo(AiForecastCoverage.Complete));
+            Assert.That(forecast.ObservedThroughTick, Is.EqualTo(horizon));
+            Assert.That(forecast.Units, Is.EqualTo(rig.Sim.CurrentSnapshot.Units));
+        }
+
         [Test]
         public void BaselineAndCandidateMustUseSameHorizon()
         {

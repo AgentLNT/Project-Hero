@@ -17,19 +17,32 @@ namespace ProjectHero.Logic.Grid
     /// 它<strong>不</strong>旋转点集、<strong>不</strong>调用 <c>GridMath.Rotate</c>、<strong>不</strong>使用
     /// <c>Mathf</c>/三角函数/浮点舍入：任何角度的朝向都只是"换一个已预展开的方向下标"。
     ///
-    /// 单位体积在 doubled coordinates 下有两种等价投影，本类同时提供：
+    /// 单位体积在 doubled coordinates 下有两种投影：
     /// <list type="bullet">
     /// <item><strong>三角 footprint</strong>（<see cref="ResolveTriangles"/>）：规范表给出的三角形，
     /// 平移后按 <c>(X, Y, T)</c> 去重升序——用于体积级合法性与相交判断；</item>
     /// <item><strong>格 footprint</strong>（<see cref="ResolveCells"/>）：上述三角形的三个角顶点
     /// （<c>(X-1,Y)</c>、<c>(X+1,Y)</c>、<c>(X,Y+T)</c>），平移后按 <c>(X, Y)</c> 去重升序——
-    /// 用于占位索引、区域查询、Reservation 与 BatchRelocation 的锚点级判定。</item>
+    /// 用于边界检查、点查询以及历史关卡的顶点占位。相邻三角形可以共享这些顶点。</item>
     /// </list>
     /// 两种投影都只依赖"方向查表 + 整数平移"，因此同一 <c>VolumeSpec</c>、同一逻辑位置与同一方向
     /// 永远得到同一结果，与资产枚举顺序、运行平台或视觉插值无关。
     /// </summary>
     public static class VolumeFootprint
     {
+        internal static bool Intersects<T>(IReadOnlyList<T> first, IReadOnlyList<T> second) where T : IComparable<T>
+        {
+            int left = 0, right = 0;
+            while (left < first.Count && right < second.Count)
+            {
+                int comparison = first[left].CompareTo(second[right]);
+                if (comparison == 0) return true;
+                if (comparison < 0) left++;
+                else right++;
+            }
+            return false;
+        }
+
         /// <summary>规范 12 向表校验（复用任务 02 的定义校验，错误码统一为 LogicGrid 口径）。</summary>
         public static string ValidateDirectionsTable(IReadOnlyList<DirectionalTriangleSet> directions)
             => DirectionalSpecValidation.ValidateDirections(directions) == null

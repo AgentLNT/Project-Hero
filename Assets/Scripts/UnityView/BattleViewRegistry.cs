@@ -15,6 +15,8 @@ namespace ProjectHero.UnityView
         [SerializeField] private CombatUnitView[] _views = Array.Empty<CombatUnitView>();
         private readonly Dictionary<long, CombatUnitView> _byUnit = new Dictionary<long, CombatUnitView>();
         private readonly List<CombatUnitView> _createdViews = new List<CombatUnitView>();
+        private GridView _grid;
+        private BattleSimulationSeed _seed;
         public CombatFeedbackMapper Feedback { get; } = new CombatFeedbackMapper();
         public bool TryGetView(long unitId, out CombatUnitView view) => _byUnit.TryGetValue(unitId, out view);
         public void Configure(CombatUnitView[] views) => _views = views ?? Array.Empty<CombatUnitView>();
@@ -23,13 +25,27 @@ namespace ProjectHero.UnityView
         public void ReleaseVisuals()
         {
             foreach (var view in _views) if (view != null) view.Unbind();
-            foreach (var view in _createdViews) if (view != null) { view.Unbind(); Destroy(view.gameObject); }
+            foreach (var view in _createdViews)
+                if (view != null)
+                {
+                    view.Unbind();
+                    view.gameObject.SetActive(false);
+                    Destroy(view.gameObject);
+                }
             _createdViews.Clear();
+            _grid = null;
+            _seed = null;
             _byUnit.Clear(); Feedback.Reset();
         }
 
         public void Bind(BattleInitializationResult mapping, LogicSnapshot snapshot)
+            => Bind(mapping, snapshot, null, null);
+
+        internal void Bind(BattleInitializationResult mapping, LogicSnapshot snapshot,
+            GridView grid, BattleSimulationSeed seed)
         {
+            _grid = grid;
+            _seed = seed;
             var pending = new Dictionary<long, CombatUnitView>();
             foreach (var view in _views)
             {
@@ -39,12 +55,22 @@ namespace ProjectHero.UnityView
                 if (pending.ContainsKey(unit.Value)) throw new LogicDefinitionException("VIEW_SLOT_DUPLICATE", view.EncounterSlotId);
                 pending.Add(unit.Value, view);
             }
+            var slotsByUnit = new Dictionary<long, string>();
+            foreach (var slot in mapping.SlotToUnitId) slotsByUnit.Add(slot.Value.Value, slot.Key.Value);
             foreach (var unit in snapshot.Units)
-                if (unit.Traits.IsCombatant && !pending.ContainsKey(unit.UnitId))
+            {
+                if (pending.ContainsKey(unit.UnitId)) continue;
+                if (TryGetVisualPrefab(unit, out var prefab))
+                    pending.Add(unit.UnitId, CreatePrefabView(unit, slotsByUnit[unit.UnitId], prefab));
+                else if (unit.Traits.IsCombatant)
                     throw new LogicDefinitionException("VIEW_SLOT_SET_INCOMPLETE", unit.DefinitionId);
-            // All identity checks pass before any view is bound.
+            }
             foreach (var unit in snapshot.Units)
-                if (pending.TryGetValue(unit.UnitId, out var view)) view.Bind(mapping, unit);
+                if (pending.TryGetValue(unit.UnitId, out var view))
+                {
+                    view.Bind(mapping, unit);
+                    if (_createdViews.Contains(view)) view.ApplySnapshot(unit);
+                }
             _byUnit.Clear();
             foreach (var item in pending) _byUnit.Add(item.Key, item.Value);
             Feedback.Reset();
@@ -73,13 +99,48 @@ namespace ProjectHero.UnityView
                 if (candidate.UnitId == created.UnitId.Value) unit = candidate;
             if (unit == null || unit.DefinitionId != created.DefinitionId.Value || unit.FactionId != created.FactionId.Value)
                 throw new LogicDefinitionException("VIEW_CREATED_FACT_MISMATCH", created.SpawnId);
+            if (TryGetVisualPrefab(unit, out var prefab))
+            {
+                var createdView = CreatePrefabView(unit, string.Empty, prefab);
+                createdView.BindCreated(unit);
+                _byUnit.Add(unit.UnitId, createdView);
+                return;
+            }
             foreach (var candidate in _byUnit.Values)
                 if (candidate != null && candidate.LatestSnapshot.DefinitionId == unit.DefinitionId
                     && (template == null || candidate.UnitId.Value < template.UnitId.Value)) template = candidate;
-            if (template == null) throw new LogicDefinitionException("VIEW_CREATED_TEMPLATE_MISSING", unit.DefinitionId);
+            if (template == null)
+            {
+                if (!unit.Traits.IsCombatant) return;
+                throw new LogicDefinitionException("VIEW_CREATED_TEMPLATE_MISSING", unit.DefinitionId);
+            }
             var view = Instantiate(template.gameObject, transform).GetComponent<CombatUnitView>();
             view.gameObject.name = "UnitView-" + unit.UnitId;
             view.BindCreated(unit); _createdViews.Add(view); _byUnit.Add(unit.UnitId, view);
+        }
+
+        private bool TryGetVisualPrefab(UnitSnapshot unit, out GameObject prefab)
+        {
+            prefab = null;
+            return _grid != null && _seed != null
+                && _seed.UnitVisuals.TryGetValue(new UnitDefinitionId(unit.DefinitionId), out prefab) && prefab != null;
+        }
+
+        private CombatUnitView CreatePrefabView(UnitSnapshot unit, string slot, GameObject prefab)
+        {
+            var root = new GameObject("UnitView-" + unit.UnitId);
+            root.transform.SetParent(_grid.transform, false);
+            var view = root.AddComponent<CombatUnitView>();
+            _createdViews.Add(view);
+            view.Configure(slot, _grid);
+            var body = Instantiate(prefab, root.transform, false);
+            view.ConfigureBody(body.transform, body.GetComponentInChildren<Animator>());
+            if (body.TryGetComponent<FootprintModelView>(out var model))
+            {
+                var definition = _seed.Definition.FindUnit(new UnitDefinitionId(unit.DefinitionId));
+                view.ConfigureFootprintModel(model, _seed.Definition.FindVolume(definition.VolumeSpecId));
+            }
+            return view;
         }
     }
 }

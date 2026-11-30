@@ -35,7 +35,8 @@ namespace ProjectHero.Logic.Interactions
     /// <strong>私有临时空间</strong>；此后全部中间状态只写在私有结构里；</item>
     /// <item>按"一步一轮"同时求解本 Tick 全部请求：每轮所有仍活动的单位同时提出下一 anchor
     /// 与<strong>完整</strong>目标 footprint；</item>
-    /// <item>按冻结次序判停：越界 → 静态障碍 → 同锚点争抢 → 体积重叠 → 依赖图（循环 / 静止 / 失败）
+    /// <item>按次序判停：越界 → 静态障碍 → 体积争抢 → 依赖图（循环 / 静止 / 失败）。
+    /// 历史协议先检查同锚点争抢。
     /// —— 全程<strong>没有赢家</strong>，绝不按 UnitId / MomentumUnits / ConflictGroupKey / 输入顺序选人；</item>
     /// <item>最终 footprint 确定后，只<strong>判定</strong>失效计划候选（Reservation 抢占 + 旧起点失效），
     /// 不提交任何终态、不写世界、不发事件。</item>
@@ -201,8 +202,8 @@ namespace ProjectHero.Logic.Interactions
                     else if (TouchesStaticObstacle(proposal)) Fail(proposal, ForcedDisplacementStopReason.StaticObstacle);
                 }
 
-                // (c) 同锚点争抢 → 全部失败；其余提案两两 footprint 相交 → 全部 VolumeOverlap。
-                ResolveContention(proposals, active);
+                // (c) 历史协议先处理同锚点；两个协议都按自身的体积投影检查落点冲突。
+                ResolveContention(proposals, active, _grid.UseTriangleOccupancy);
 
                 // (d)-(f) 依赖图：循环 → DependencyCycle；静止/走完/本步失败 → OccupiedUnit。
                 ResolveDependencies(proposals, active, space);
@@ -280,7 +281,7 @@ namespace ProjectHero.Logic.Interactions
         {
             if (_grid.TouchesStaticWall(proposal.TargetAnchor, proposal.TargetCells)) return true;
             if (_staticObstacles.Count == 0) return false;
-            if (_staticObstacles.Contains(proposal.TargetAnchor)) return true;
+            if (!_grid.UseTriangleOccupancy && _staticObstacles.Contains(proposal.TargetAnchor)) return true;
             IReadOnlyList<GridPoint> cells = proposal.TargetCells;
             for (int i = 0; i < cells.Count; i++)
             {
@@ -291,15 +292,14 @@ namespace ProjectHero.Logic.Interactions
         }
 
         /// <summary>
-        /// 同锚点争抢（<see cref="ForcedDisplacementStopReason.DestinationContention"/>）先于
-        /// 不同锚点的体积重叠（<see cref="ForcedDisplacementStopReason.VolumeOverlap"/>）；
+        /// 历史协议中同锚点争抢先于体积重叠。三角占位以实际三角相交归类为 VolumeOverlap。
         /// 两类都<strong>没有赢家</strong>（任务包 :160-161、:413）。
         ///
         /// 分组用"按 UnitId 升序的提案数组 + 逐对比较"，不依赖任何哈希容器枚举顺序。
         /// </summary>
-        private static void ResolveContention(Proposal[] proposals, List<int> active)
+        private static void ResolveContention(Proposal[] proposals, List<int> active, bool useTriangleOccupancy)
         {
-            for (int a = 0; a < active.Count; a++)
+            for (int a = 0; !useTriangleOccupancy && a < active.Count; a++)
             {
                 Proposal left = proposals[active[a]];
                 if (left.Failed) continue;
@@ -323,34 +323,12 @@ namespace ProjectHero.Logic.Interactions
                 {
                     Proposal right = proposals[active[b]];
                     if (right.Failed) continue;
-                    if (!FootprintsIntersect(left, right)) continue;
+                    if (!VolumeFootprint.Intersects(left.TargetTriangles, right.TargetTriangles)
+                        && (useTriangleOccupancy || !VolumeFootprint.Intersects(left.TargetCells, right.TargetCells))) continue;
                     Fail(left, ForcedDisplacementStopReason.VolumeOverlap);
                     Fail(right, ForcedDisplacementStopReason.VolumeOverlap);
                 }
             }
-        }
-
-        private static bool FootprintsIntersect(Proposal left, Proposal right)
-        {
-            IReadOnlyList<GridPoint> leftCells = left.TargetCells;
-            IReadOnlyList<GridPoint> rightCells = right.TargetCells;
-            for (int i = 0; i < leftCells.Count; i++)
-            {
-                for (int j = 0; j < rightCells.Count; j++)
-                {
-                    if (leftCells[i] == rightCells[j]) return true;
-                }
-            }
-            IReadOnlyList<TrianglePoint> leftTriangles = left.TargetTriangles;
-            IReadOnlyList<TrianglePoint> rightTriangles = right.TargetTriangles;
-            for (int i = 0; i < leftTriangles.Count; i++)
-            {
-                for (int j = 0; j < rightTriangles.Count; j++)
-                {
-                    if (leftTriangles[i] == rightTriangles[j]) return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>
@@ -387,7 +365,7 @@ namespace ProjectHero.Logic.Interactions
                     AddDependency(pointOwner);
 
                 IReadOnlyList<GridPoint> cells = proposal.TargetCells;
-                for (int c = 0; c < cells.Count; c++)
+                for (int c = 0; !_grid.UseTriangleOccupancy && c < cells.Count; c++)
                 {
                     if (_stats != null) _stats.FootprintPointCheckCount++;
                     if (space.TryGetOwner(cells[c], out long owner)) AddDependency(owner);
@@ -547,7 +525,8 @@ namespace ProjectHero.Logic.Interactions
             IReadOnlyList<GridPoint> cells = proposal.TargetCells;
             IReadOnlyList<TrianglePoint> triangles = proposal.TargetTriangles;
 
-            IReadOnlyList<Reservation> reservations = _grid.AllReservationsOrdered();
+            IReadOnlyList<Reservation> reservations = _grid.UseTriangleOccupancy
+                ? Array.Empty<Reservation>() : _grid.AllReservationsOrdered();
             for (int i = 0; i < reservations.Count; i++)
             {
                 Reservation reservation = reservations[i];
@@ -567,9 +546,12 @@ namespace ProjectHero.Logic.Interactions
                 {
                     DodgeDestinationReservation reservation = dodgeReservations[i];
                     if (reservation.UnitId == proposal.UnitId) continue;
-                    IReadOnlyList<GridPoint> destinationCells = _grid.ResolveDestinationCells(
-                        reservation.UnitId, reservation.Destination, reservation.Facing);
-                    if (!FootprintsOverlap(cells, triangles, destinationCells)) continue;
+                    bool overlap = _grid.UseTriangleOccupancy
+                        ? VolumeFootprint.Intersects(triangles, _grid.ResolveDestinationTriangles(
+                            reservation.UnitId, reservation.Destination, reservation.Facing))
+                        : VolumeFootprint.Intersects(cells, _grid.ResolveDestinationCells(
+                            reservation.UnitId, reservation.Destination, reservation.Facing));
+                    if (!overlap) continue;
                     if (!ids.Contains(reservation.ReactionPlanId.Value))
                         ids.Add(reservation.ReactionPlanId.Value);
                 }
@@ -595,20 +577,6 @@ namespace ProjectHero.Logic.Interactions
         private static bool ContainsPoint(IReadOnlyList<GridPoint> cells, GridPoint point)
         {
             for (int i = 0; i < cells.Count; i++) if (cells[i] == point) return true;
-            return false;
-        }
-
-        private static bool FootprintsOverlap(
-            IReadOnlyList<GridPoint> cells, IReadOnlyList<TrianglePoint> triangles,
-            IReadOnlyList<GridPoint> otherCells)
-        {
-            for (int i = 0; i < cells.Count; i++)
-            {
-                for (int j = 0; j < otherCells.Count; j++)
-                {
-                    if (cells[i] == otherCells[j]) return true;
-                }
-            }
             return false;
         }
 
@@ -691,9 +659,11 @@ namespace ProjectHero.Logic.Interactions
             private readonly Dictionary<GridPoint, long> _cellOwner = new Dictionary<GridPoint, long>();
             private readonly Dictionary<TrianglePoint, long> _triangleOwner = new Dictionary<TrianglePoint, long>();
             public bool HasWalls { get; private set; }
+            private bool _useTriangleOccupancy;
 
             public void Load(LogicGrid grid, IReadOnlyList<UnitSnapshot> snapshots)
             {
+                _useTriangleOccupancy = grid.UseTriangleOccupancy;
                 _units.Clear();
                 _anchorOwner.Clear();
                 _cellOwner.Clear();
@@ -768,8 +738,11 @@ namespace ProjectHero.Logic.Interactions
 
             private void Index(TempUnit unit)
             {
-                _anchorOwner[unit.Anchor] = unit.UnitId.Value;
-                for (int i = 0; i < unit.Cells.Count; i++) _cellOwner[unit.Cells[i]] = unit.UnitId.Value;
+                if (!_useTriangleOccupancy)
+                {
+                    _anchorOwner[unit.Anchor] = unit.UnitId.Value;
+                    for (int i = 0; i < unit.Cells.Count; i++) _cellOwner[unit.Cells[i]] = unit.UnitId.Value;
+                }
                 for (int i = 0; i < unit.Triangles.Count; i++)
                     _triangleOwner[unit.Triangles[i]] = unit.UnitId.Value;
             }

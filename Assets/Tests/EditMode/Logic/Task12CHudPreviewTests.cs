@@ -110,6 +110,40 @@ namespace ProjectHero.Logic.Tests
             }
             Assert.That(player.Deviation,Is.Null); Assert.That(player.IsComplete,Is.True);
         }
+        [TestCase(-1L)]
+        [TestCase(11L)]
+        [TestCase(29L)]
+        public void IdleWindowProjectionMatchesCommittedWindowsAcrossBoundaries(long boundary)
+        {
+            var definition = Definition();
+            definition = definition with { Encounters = definition.Encounters.Select(e => e with {
+                TurnSubmission = new TurnSubmissionDefinition(30, new EncounterSlotId("a_hero")),
+                Controllers = e.Controllers.Select(c => c with { SourceKind = CommandSourceKind.Player }).ToArray()
+            }).ToArray() };
+            using var simulation = ProductionBattleComposition.Create(definition, Task09A2Fixture.EncounterId, Task09A2Fixture.Inputs);
+            Advance(simulation, boundary);
+            ulong hash = simulation.CurrentSnapshot.ComputeHash();
+            var hud = simulation.HudPreviewFor(Player);
+            var projected = hud.WindowSequence;
+            long? horizon = hud.KnownHorizonTick;
+            Assert.That(simulation.CurrentSnapshot.ComputeHash(), Is.EqualTo(hash));
+
+            var actual = new List<ProjectedWindow>();
+            if (simulation.CurrentTurnWindow is { } current)
+                actual.Add(new ProjectedWindow(current.OwnerUnitId.Value, current.OpenedAtTick, current.EndTick, false));
+            long limit = boundary + 150;
+            while (simulation.Tick < limit && actual.Count < 3)
+            {
+                Task09A2Fixture.StepNext(simulation);
+                if (simulation.CurrentTurnWindow is { } opened && opened.OpenedAtTick == simulation.Tick)
+                    actual.Add(new ProjectedWindow(opened.OwnerUnitId.Value, opened.OpenedAtTick, opened.EndTick, true));
+            }
+
+            Assert.That(actual.Count, Is.EqualTo(3));
+            Assert.That(projected, Is.EqualTo(actual));
+            Assert.That(horizon, Is.EqualTo(actual.First(window => window.IsEstimated && window.OwnerUnitId == Enemy.Value).OpenedAtTick));
+        }
+
         [Test] public void KnownHorizonEqualsNextForeignWindowOpen()
         {
             using var s=Task09A2Fixture.NewSim(Definition()); Task09A2Fixture.ArrangeStartedAttack(s,Enemy,false);

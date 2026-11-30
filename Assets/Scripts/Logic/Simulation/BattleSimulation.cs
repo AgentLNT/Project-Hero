@@ -522,7 +522,7 @@ namespace ProjectHero.Logic.Simulation
                 }
             }
 
-            _logicGrid = new LogicGrid(_encounter.GridBoundary, _encounter.StaticWalls);
+            _logicGrid = new LogicGrid(_encounter.GridBoundary, _encounter.StaticWalls, _encounter.UseTriangleOccupancy);
             _movementAuthority = new LogicGridMovementAuthority(
                 _logicGrid, _scheduleAuthority, definition.Rules.PathCostRules, definition.Rules.PathSearchRules);
             _movementPathCalculator = assembly.MovementPathCalculator
@@ -3421,7 +3421,7 @@ namespace ProjectHero.Logic.Simulation
                         resolution.TargetUnitId.Value.ToString(CultureInfo.InvariantCulture));
 
                 long destinationKey = ((long)resolution.To.X << 32) ^ (uint)resolution.To.Y;
-                if (!destinations.Add(destinationKey))
+                if (!_logicGrid.UseTriangleOccupancy && !destinations.Add(destinationKey))
                     throw new LogicDefinitionException(SimulationCodes.STEP_RELOCATION_BATCH_INVALID,
                         "duplicate destination " + resolution.To.X.ToString(CultureInfo.InvariantCulture) + "," +
                         resolution.To.Y.ToString(CultureInfo.InvariantCulture));
@@ -3430,7 +3430,7 @@ namespace ProjectHero.Logic.Simulation
             }
 
             // 静止单位阻挡：目的地不得被不在本批中的存活单位占据。
-            for (int i = 0; i < _units.Count; i++)
+            for (int i = 0; !_logicGrid.UseTriangleOccupancy && i < _units.Count; i++)
             {
                 UnitRuntimeState unit = _units[i];
                 if (!unit.IsAlive || moving.Contains(unit.UnitId.Value)) continue;
@@ -3855,8 +3855,16 @@ namespace ProjectHero.Logic.Simulation
                 foreach (var cell in cells)
                 {
                     if (!_encounter.GridBoundary.Contains(cell)) rejection ??= "DYNAMIC_SPAWN_FOOTPRINT_OUT_OF_BOUNDS";
-                    if (_logicGrid.ReservationAt(cell) != null) rejection ??= "DYNAMIC_SPAWN_SPACE_RESERVED";
+                    if (!_logicGrid.UseTriangleOccupancy && _logicGrid.ReservationAt(cell) != null)
+                        rejection ??= "DYNAMIC_SPAWN_SPACE_RESERVED";
                 }
+                if (_logicGrid.UseTriangleOccupancy && directions != null)
+                    foreach (var reservation in _logicGrid.ReservationsOverlappingTriangles(
+                        VolumeFootprint.ResolveTriangles(directions, spawn.Position, spawn.Facing)))
+                    {
+                        rejection ??= "DYNAMIC_SPAWN_SPACE_RESERVED";
+                        break;
+                    }
                 UnitId id = new UnitId(_idGenerator.NextUnitIdValue);
                 if (rejection == null)
                     rejection = directions == null

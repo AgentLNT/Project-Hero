@@ -24,7 +24,14 @@ namespace ProjectHero.Authoring.Legacy
             return new LegacyAssetSet(
                 OrderByGuid(Resources.LoadAll<ActionLibrarySO>(LegacyAssetIdentity.ActionLibraryFolder)),
                 OrderByGuid(Resources.LoadAll<AttackPattern>(LegacyAssetIdentity.GeneratedActionsFolder)),
-                OrderByGuid(Resources.LoadAll<UnitVolume>(LegacyAssetIdentity.UnitVolumeFolder)));
+                OrderByGuid(LoadRegisteredVolumes()));
+        }
+
+        private static IEnumerable<UnitVolume> LoadRegisteredVolumes()
+        {
+            // The shared volume directory also holds shapes referenced directly by unit profiles.
+            foreach (var migration in LegacyIdMigrationManifest.Volumes)
+                yield return Resources.Load<UnitVolume>(LegacyAssetIdentity.UnitVolumeFolder + "/" + migration.AssetName);
         }
 
         /// <summary>用显式给出的资产构造集合（测试与 Editor 工具用；顺序同样被归一化）。</summary>

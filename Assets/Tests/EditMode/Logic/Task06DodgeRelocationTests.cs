@@ -51,6 +51,26 @@ namespace ProjectHero.Logic.Tests
         private static DodgeDestinationRules Rules(int maxSteps = 2, params int[] blocked)
             => new DodgeDestinationRules(maxSteps, Pattern(blocked));
 
+        [Test]
+        public void TwoDodgeReservationsCanShareAnAnchorWithDisjointTriangles()
+        {
+            var grid = new LogicGrid(Wide, useTriangleOccupancy: true);
+            var volume = DirectionalGeometry.ExpandFromBases(new[] { new TrianglePoint(1, 0, 1) },
+                new[] { new TrianglePoint(1, 0, -1) });
+            Assert.That(grid.RegisterUnit(U(1), new GridPoint(-2, 0), GridDirection.East, volume), Is.Null);
+            Assert.That(grid.RegisterUnit(U(2), new GridPoint(2, 0), GridDirection.EastNorth, volume), Is.Null);
+            Assert.That(grid.RegisterUnit(U(3), new GridPoint(0, -2), GridDirection.East, volume), Is.Null);
+            var authority = new ActionScheduleAuthority();
+            var movement = new LogicGridMovementAuthority(grid, authority, PathCostRules.FrozenV1, PathSearchRules.FrozenV1);
+            var dodge = new DodgeRelocationAuthority(grid, movement, authority);
+            var first = Request(1, 1, 1, -2, 0, 0, 0, 20);
+            var second = Request(2, 2, 2, 2, 0, 0, 0, 20) with { Facing = GridDirection.EastNorth };
+            Assert.That(dodge.ReserveDestination(first, Rules(), 10), Is.Null);
+            Assert.That(dodge.ReserveDestination(second, Rules(), 10), Is.Null);
+            Assert.That(dodge.ReserveDestination(Request(3, 3, 3, 0, -2, 0, 0, 20), Rules(), 10),
+                Does.StartWith(DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER));
+        }
+
         private sealed class Harness
         {
             public LogicGrid Grid;

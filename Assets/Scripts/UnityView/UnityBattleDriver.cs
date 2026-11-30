@@ -78,6 +78,7 @@ namespace ProjectHero.Core.Compatibility.Runtime
         }
 
         public LogicSnapshot CurrentSnapshot => _heldSnapshot ?? _simulation?.CurrentSnapshot;
+        internal BattleSimulationSeed PresentationSeed => _seed;
         public bool IsAwaitingAiDecision => _backgroundStep != null;
         public ReplayHeader ReplayHeader => _recorder?.Header ?? _releasedReplay?.Header;
         public string ReplayRecordingError => _replayRecordingError;

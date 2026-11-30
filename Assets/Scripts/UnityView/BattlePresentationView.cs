@@ -245,7 +245,7 @@ namespace ProjectHero.UnityView
         public void Bind(BattleInitializationResult mapping, LogicSnapshot snapshot)
         {
             if (_registry == null || Runtime == null || _panel == null) throw new InvalidOperationException("VIEW_PRESENTATION_BINDING_MISSING");
-            _registry.Bind(mapping, snapshot);
+            _registry.Bind(mapping, snapshot, _grid, Runtime.NewDriver.PresentationSeed);
             TrackSelection.Layout.Bind(mapping);
             _feedbackPlayer?.Bind();
             if (_camera != null && _camera.orthographic && !_cameraConfigured)
@@ -331,7 +331,9 @@ namespace ProjectHero.UnityView
             _trackShortcut.performed += _ => CyclePrimary(Keyboard.current?.shiftKey.isPressed == true);
             _pauseShortcut.Enable(); _systemShortcut.Enable(); _trackShortcut.Enable();
             BindReplay();
-            _grid.BindBoundary(Model.Decision.Definition.FindEncounter(Runtime.NewDriver.ReplayHeader.EncounterId).GridBoundary);
+            var encounter = Model.Decision.Definition.FindEncounter(Runtime.NewDriver.ReplayHeader.EncounterId);
+            _useTriangleOccupancy = encounter.UseTriangleOccupancy;
+            _grid.BindBoundary(encounter.GridBoundary);
             _footprints?.Bind(Model.Decision.Definition); _footprints?.Consume(Model.Decision.VisibleUnits);
             RebuildOwnerActions();
             Render();
@@ -458,6 +460,18 @@ namespace ProjectHero.UnityView
             if (code != null) Clock.PauseTactically("排程未提交，请调整");
             _hud?.HideResumeChoice(); Render();
         }
+        private bool _useTriangleOccupancy;
+
+        private bool TryPickFootprint(Ray ray, out GridPoint cell, out TrianglePoint? triangle)
+        {
+            triangle = null;
+            if (!_useTriangleOccupancy) return _grid.TryPick(ray, out cell);
+            cell = default;
+            if (!_grid.TryPickTriangle(ray, out var area)) return false;
+            triangle = area;
+            return true;
+        }
+
         private void LateUpdate()
         {
             if (!_bound) return;
@@ -474,11 +488,10 @@ namespace ProjectHero.UnityView
             if (!IsAwaitingWorldSelection && Mouse.current != null && _camera != null && Clock.State != BattleClockState.SystemPaused
                 && Clock.State != BattleClockState.Ended && !_hud.ResumeChoiceVisible && Mouse.current.leftButton.wasPressedThisFrame
                 && _camera.pixelRect.Contains(Mouse.current.position.ReadValue()) && !(EventSystem.current?.IsPointerOverGameObject() ?? false)
-                && _grid.TryPick(_camera.ScreenPointToRay(Mouse.current.position.ReadValue()), out var selectedCell))
+                && TryPickFootprint(_camera.ScreenPointToRay(Mouse.current.position.ReadValue()), out var selectedCell, out var selectedTriangle))
             {
                 foreach (var unit in Model.Decision.VisibleUnits.Where(u => u.IsAlive && u.Traits.IsCombatant).OrderBy(u => u.UnitId))
-                    if (VolumeFootprint.ResolveCells(Model.Decision.Definition.VolumeDirectionsOf(new UnitDefinitionId(unit.DefinitionId)),
-                        new GridPoint(unit.X, unit.Y), (GridDirection)unit.Facing).Contains(selectedCell))
+                    if (FootprintContains(unit, new GridPoint(unit.X, unit.Y), (GridDirection)unit.Facing, selectedCell, selectedTriangle))
                     { SelectTrack(unit.UnitId, M2TimelineView.ControlPressed()); break; }
             }
             if (!Model.CanPlan || !Model.ActionPanelVisible || string.IsNullOrEmpty(_selectedAction.Value)
@@ -486,22 +499,31 @@ namespace ProjectHero.UnityView
             { _grid?.ClearAttackPreview(); return; }
             var spec = Model.Decision.FindAction(_selectedAction);
             var pointer = Mouse.current.position.ReadValue();
-            if (!_camera.pixelRect.Contains(pointer) || (EventSystem.current?.IsPointerOverGameObject() ?? false)
-                || !_grid.TryPick(_camera.ScreenPointToRay(pointer), out var cell))
+            if (!_camera.pixelRect.Contains(pointer) || (EventSystem.current?.IsPointerOverGameObject() ?? false))
             { _grid.ClearAttackPreview(); return; }
+            Ray ray = _camera.ScreenPointToRay(pointer);
             if (spec.Type == ActionType.Attack)
             {
-                PreviewAttackCell(cell);
-                if (Mouse.current.leftButton.wasPressedThisFrame) SelectAttackCell(cell);
+                if (!TryPickFootprint(ray, out var cell, out var triangle)) { _grid.ClearAttackPreview(); return; }
+                PreviewAttackCell(cell, triangle);
+                if (Mouse.current.leftButton.wasPressedThisFrame) SelectAttackTarget(cell, triangle);
             }
-            else if (spec.Type == ActionType.Move && Mouse.current.leftButton.wasPressedThisFrame) DraftAction(cell, _requestedStart);
+            else if (spec.Type == ActionType.Move && Mouse.current.leftButton.wasPressedThisFrame && _grid.TryPick(ray, out var destination))
+                DraftAction(destination, _requestedStart);
+        }
+
+        private bool FootprintContains(UnitSnapshot unit, GridPoint position, GridDirection facing, GridPoint cell, TrianglePoint? triangle)
+        {
+            var directions = Model.Decision.Definition.VolumeDirectionsOf(new UnitDefinitionId(unit.DefinitionId));
+            return triangle.HasValue ? VolumeFootprint.ResolveTriangles(directions, position, facing).Contains(triangle.Value)
+                : VolumeFootprint.ResolveCells(directions, position, facing).Contains(cell);
         }
         private UnitSnapshot ActingUnit()
         {
             foreach (var unit in Model.Decision.VisibleUnits) if (unit.UnitId == _owner.Value) return unit;
             return null;
         }
-        private void PreviewAttackCell(GridPoint cell)
+        private void PreviewAttackCell(GridPoint cell, TrianglePoint? triangle)
         {
             if (!(Model.Decision.FindAction(_selectedAction)?.Payload is AttackPayloadSpec attack)) return;
             var owner = ActingUnit();
@@ -509,32 +531,35 @@ namespace ProjectHero.UnityView
             var pose = PlanningOrigin();
             if (pose == null) { _grid.ClearAttackPreview(); return; }
             var origin = pose.Position;
-            if (origin == cell) { _grid.ClearAttackPreview(); return; }
-            var facing = GridView.DirectionTo(origin, cell);
+            if (!triangle.HasValue && origin == cell) { _grid.ClearAttackPreview(); return; }
+            var facing = triangle.HasValue ? GridView.DirectionTo(origin, triangle.Value) : GridView.DirectionTo(origin, cell);
             _grid.ShowAttackPreview(VolumeFootprint.ResolveTriangles(attack.Pattern.Directions, origin, facing));
         }
         /// <summary>One battlefield click selects both the primary target (if present) and attack direction.
         /// Only local configuration changes here; the existing draft transaction performs authoritative validation.</summary>
-        public bool SelectAttackCell(GridPoint cell)
+        public bool SelectAttackCell(GridPoint cell) => SelectAttackTarget(cell, null);
+
+        public bool SelectAttackTriangle(TrianglePoint triangle) => SelectAttackTarget(default, triangle);
+
+        private bool SelectAttackTarget(GridPoint cell, TrianglePoint? triangle)
         {
-            if (!Model.CanPlan || !(Model.Decision.FindAction(_selectedAction)?.Payload is AttackPayloadSpec attack)) return false;
+            if (!Model.CanPlan || !(Model.Decision.FindAction(_selectedAction)?.Payload is AttackPayloadSpec)) return false;
             var owner = ActingUnit();
             var pose = PlanningOrigin();
-            if (owner == null || pose == null || pose.Position == cell) return false;
-            _facing = GridView.DirectionTo(pose.Position, cell);
+            if (owner == null || pose == null || (!triangle.HasValue && pose.Position == cell)) return false;
+            _facing = triangle.HasValue ? GridView.DirectionTo(pose.Position, triangle.Value) : GridView.DirectionTo(pose.Position, cell);
             _target = default;
             var targetSpace = Model.HudPreviews.PreviewSpace(PlanningTick(), SpaceOperations());
             foreach (var target in Model.Targets(_owner, _selectedAction))
             {
-                var directions = Model.Decision.Definition.VolumeDirectionsOf(new UnitDefinitionId(target.DefinitionId));
                 var projected = targetSpace.Units.FirstOrDefault(u => u.UnitId == target.UnitId);
                 var position = projected?.Position ?? new GridPoint(target.X, target.Y);
-                foreach (var occupied in VolumeFootprint.ResolveCells(directions, position, projected?.Facing ?? (GridDirection)target.Facing))
-                    if (occupied == cell && (!_target.IsValid || target.UnitId < _target.Value)) _target = new UnitId(target.UnitId);
+                if (FootprintContains(target, position, projected?.Facing ?? (GridDirection)target.Facing, cell, triangle)
+                    && (!_target.IsValid || target.UnitId < _target.Value)) _target = new UnitId(target.UnitId);
             }
             // A fixed-target attack keeps an invalid configuration visible when the clicked cell is empty.
             DraftAction(null, _requestedStart);
-            PreviewAttackCell(cell);
+            PreviewAttackCell(cell, triangle);
             return true;
         }
         private long PlanningTick()

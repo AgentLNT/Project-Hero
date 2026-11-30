@@ -767,7 +767,8 @@ namespace ProjectHero.Logic.Tests
                 Units = baseline.Units.Append(wall).ToArray(),
                 Encounters = new[] { encounter with
                 {
-                    Slots = slots, Controllers = new[] { encounter.Controllers[0] with { ControlledSlots = new[] { Slot("hero") } } }
+                    Slots = slots, UseTriangleOccupancy = true,
+                    Controllers = new[] { encounter.Controllers[0] with { ControlledSlots = new[] { Slot("hero") } } }
                 } },
                 Actions = new[] { attack with { Payload = payload with
                     {

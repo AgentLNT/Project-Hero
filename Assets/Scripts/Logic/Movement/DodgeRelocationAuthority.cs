@@ -606,9 +606,11 @@ namespace ProjectHero.Logic.Movement
             IReadOnlyList<GridPoint> cells = _grid.ResolveDestinationCells(
                 provisional.UnitId, provisional.Destination, provisional.Facing);
             if (cells.Count == 0) return DodgeRelocationCodes.DODGE_DESTINATION_VOLUME_NOT_CANONICAL;
+            if (_grid.UseTriangleOccupancy && HasOverlappingMoveReservation(provisional))
+                return DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER;
 
             // 4. 时间窗冲突：其他计划的移动 Reservation。
-            for (int i = 0; i < cells.Count; i++)
+            for (int i = 0; !_grid.UseTriangleOccupancy && i < cells.Count; i++)
             {
                 Reservation existing = _grid.ReservationAt(cells[i]);
                 if (existing == null) continue;
@@ -623,19 +625,22 @@ namespace ProjectHero.Logic.Movement
                 DodgeDestinationReservation other = pair.Value;
                 if (other.OpportunityId.Value == provisional.OpportunityId.Value) continue;
                 if (!other.Overlaps(provisional.ReservedAtTick, provisional.LastReservedTick + 1L)) continue;
-                IReadOnlyList<GridPoint> otherCells = _grid.ResolveDestinationCells(
-                    other.UnitId, other.Destination, other.Facing);
-                for (int c = 0; c < otherCells.Count; c++)
-                {
-                    for (int k = 0; k < cells.Count; k++)
-                    {
-                        if (otherCells[c].X != cells[k].X || otherCells[c].Y != cells[k].Y) continue;
-                        return DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER + ":dodge=" + other;
-                    }
-                }
+                bool overlap = _grid.UseTriangleOccupancy
+                    ? VolumeFootprint.Intersects(
+                        _grid.ResolveDestinationTriangles(provisional.UnitId, provisional.Destination, provisional.Facing),
+                        _grid.ResolveDestinationTriangles(other.UnitId, other.Destination, other.Facing))
+                    : VolumeFootprint.Intersects(cells, _grid.ResolveDestinationCells(other.UnitId, other.Destination, other.Facing));
+                if (overlap) return DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER + ":dodge=" + other;
             }
 
             return null;
+        }
+
+        private bool HasOverlappingMoveReservation(DodgeDestinationReservation dodge)
+        {
+            foreach (var move in _grid.EnumerateReservedBodiesOverlapping(dodge.UnitId, dodge.Destination, dodge.Facing))
+                if (dodge.Overlaps(move.StartTick, move.EndTick)) return true;
+            return false;
         }
 
         public DodgeDependencyPreview PreviewDependencies(
@@ -751,7 +756,10 @@ namespace ProjectHero.Logic.Movement
 
             IReadOnlyList<GridPoint> cells =
                 _grid.ResolveDestinationCells(unitId, destination, reservation.Facing);
-            for (int i = 0; i < cells.Count; i++)
+            if (_grid.UseTriangleOccupancy && HasOverlappingMoveReservation(reservation))
+                return Record(FailTerminal(reservation, from, destination, DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER,
+                    "目标占位与其他单位已预留的移动占位冲突。", tick));
+            for (int i = 0; !_grid.UseTriangleOccupancy && i < cells.Count; i++)
             {
                 Reservation existing = _grid.ReservationAt(cells[i]);
                 if (existing == null) continue;

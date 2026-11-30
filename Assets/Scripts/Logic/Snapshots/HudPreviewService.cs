@@ -83,10 +83,16 @@ namespace ProjectHero.Logic.Snapshots
             long duration = world.Definition.FindEncounter(world.EncounterId).TurnSubmission?.WindowDurationTicks ?? 180;
             long limit = checked(world.Tick + duration * (Decision.VisibleUnits.Count + 3L) + 3);
             long lastId = current?.WindowId.Value ?? 0;
+            bool idle = world.CanProjectIdleWindows;
             while (!world.IsEnded && world.Tick < limit && (windows.Count < 3 || !_horizon.HasValue))
             {
                 if (!world.HudHasRecurringWindows && world.WindowManager.ScheduledWindowCount == 0) break;
-                Step(world);
+                if (idle) world.AdvanceIdleWindow(limit);
+                else
+                {
+                    Step(world);
+                    idle = world.CanProjectIdleWindows;
+                }
                 var window = world.CurrentTurnWindow;
                 if (window == null || window.WindowId.Value == lastId) continue;
                 lastId = window.WindowId.Value;

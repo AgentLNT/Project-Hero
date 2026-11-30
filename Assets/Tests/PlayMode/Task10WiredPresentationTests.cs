@@ -3,6 +3,8 @@ using System.Collections;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using ProjectHero.Authoring;
+using ProjectHero.Logic.Combat;
 using ProjectHero.Core.Compatibility.Runtime;
 using ProjectHero.Logic.Actions;
 using ProjectHero.UnityView;
@@ -351,6 +353,127 @@ namespace ProjectHero.Tests.PlayMode
             Assert.That(view.UnitId.IsValid, Is.False, "Release clears the preceding world's visual identity.");
             Assert.That(legacyHudRoots.All(go => go.activeSelf), Is.True, "Legacy visibility is restored on release.");
             yield return null;
+        }
+
+        [UnityTest] public IEnumerator EnvironmentPrefabsFitTheirFootprintsAndFollowSnapshots()
+        {
+            yield return LoadMainScene();
+            Bootstrap.StopBattle("environment-model-prepare"); Bootstrap.ReleaseBattle();
+            var original = (MonoBehaviour)Field(Bootstrap, "_simulationSourceSlot");
+            var source = (MonoBehaviour)NewGameObject("EnvironmentModelScenario").AddComponent(original.GetType());
+            UnityEditor.EditorUtility.CopySerialized(original, source);
+            var placements = new[]
+            {
+                Placement("StoneWall", "model.wall", -10, 0),
+                Placement("WoodenCrate", "model.crate", 10, 0),
+                Placement("NarrowStoneWall", "model.narrow", 0, 8),
+                Placement("SmallWoodenCrate", "model.small.upper", 0, -8),
+                Placement("SmallWoodenCrate", "model.small.lower", 0, -8, GridDirection.EastNorth)
+            };
+            BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            source.GetType().GetField("_authoredUnits", fields).SetValue(source, placements);
+            Bootstrap.GetType().GetField("_simulationSourceSlot", fields).SetValue(Bootstrap, source);
+            var seed = ((IBattleSimulationSource)source).BuildSeed();
+            Assert.That(seed, Is.Not.Null, ((IBattleSimulationSource)source).LastConfigurationError);
+            Assert.That(seed.UnitVisuals.Count, Is.EqualTo(4));
+            Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+            var presentation = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<BattlePresentationView>(true)).Single();
+            var grid = (GridView)Field(presentation, "_grid");
+            var props = Bootstrap.NewDriver.CurrentSnapshot.Units.Where(unit => !unit.Traits.IsCombatant).ToArray();
+            Assert.That(props.Length, Is.EqualTo(placements.Length));
+            foreach (var unit in props)
+            {
+                Assert.That(presentation.Registry.TryGetView(unit.UnitId, out var view), Is.True);
+                var model = view.GetComponentInChildren<FootprintModelView>();
+                Assert.That(model, Is.Not.Null);
+                var filter = model.GetComponent<MeshFilter>();
+                var renderer = model.GetComponent<MeshRenderer>();
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(3));
+                Assert.That(renderer.sharedMaterials.All(material => material != null), Is.True);
+                Assert.That(model.GetComponentsInChildren<Collider>().Length, Is.Zero);
+                var definition = seed.Definition.FindUnit(new UnitDefinitionId(unit.DefinitionId));
+                var volume = seed.Definition.FindVolume(definition.VolumeSpecId);
+                var anchor = new GridPoint(unit.X, unit.Y);
+                for (int direction = 0; direction < GridDirectionInfo.DirectionCount; direction++)
+                {
+                    view.ApplySnapshot(unit with { Facing = direction });
+                    var mesh = filter.sharedMesh;
+                    Assert.That(mesh.bounds.size.y, Is.GreaterThan(0));
+                    var triangles = VolumeFootprint.ResolveTriangles(volume.Directions, anchor, (GridDirection)direction);
+                    foreach (var vertex in mesh.vertices)
+                    {
+                        Vector3 position = model.transform.TransformPoint(vertex);
+                        Vector3 up = grid.transform.up;
+                        Assert.That(grid.TryPickTriangle(new Ray(position + up, -up), out var picked), Is.True);
+                        Assert.That(triangles.Contains(picked), Is.True, $"{unit.DefinitionId} facing {direction}: {picked}");
+                    }
+                }
+                view.ApplySnapshot(unit);
+                var destination = new GridPoint(unit.X + 2, unit.Y);
+                view.Consume(new ForcedDisplacementResolvedEvent(1, 1, new UnitId(unit.UnitId), anchor, destination,
+                    GridDirection.East, 1, 1, 40000, 1, ForcedDisplacementStopReason.Completed, Array.Empty<ActionPlanId>()));
+                view.ApplySnapshot(unit with { X = destination.X });
+                view.AdvanceVisual(1);
+                Assert.That(Vector3.Distance(view.transform.position, grid.GridToWorld(destination)), Is.LessThan(.001f));
+                view.ApplySnapshot(unit with { X = destination.X, HealthQ10 = 0, IsAlive = false });
+                Assert.That(model.gameObject.activeSelf, Is.False);
+            }
+            Bootstrap.StopBattle("environment-model-complete"); Bootstrap.ReleaseBattle();
+            Assert.That(props.Any(unit => presentation.Registry.TryGetView(unit.UnitId, out _)), Is.False);
+            yield return null;
+
+            BattleUnitScenePlacement Placement(string asset, string slot, int x, int y, GridDirection facing = GridDirection.East)
+            {
+                var profile = Resources.Load<BattleUnitProfile>("BattleUnits/" + asset);
+                Assert.That(profile?.VisualPrefab, Is.Not.Null, asset);
+                return new BattleUnitScenePlacement
+                {
+                    SlotId = slot, Profile = profile, Position = new Vector2Int(x, y), Facing = facing
+                };
+            }
+        }
+
+        [UnityTest] public IEnumerator AttackPickingDistinguishesCratesWithTheSameAnchor()
+        {
+            yield return LoadMainScene();
+            Bootstrap.StopBattle("triangle-picking-prepare"); Bootstrap.ReleaseBattle();
+            var original = ((IBattleSimulationSource)Field(Bootstrap, "_simulationSourceSlot")).BuildSeed();
+            var upper = new TrianglePoint(1, 0, 1);
+            var lower = new TrianglePoint(1, 0, -1);
+            var volume = new VolumeSpec(new VolumeSpecId("volume.triangle_picking"),
+                DirectionalGeometry.ExpandFromBases(new[] { upper }, new[] { lower }));
+            var crate = new UnitDefinition(new UnitDefinitionId("unit.triangle_picking.crate"), 1, 1, 20, 20, null,
+                12, default, volume.VolumeSpecId)
+            {
+                Traits = new UnitTraits(UnitKind.Object, UnitControl.Passive),
+                ScalarControlResistanceUnits = 4000
+            };
+            var anchor = new GridPoint(0, -8);
+            var placements = new[]
+            {
+                new BattleUnitPlacement(new EncounterSlotId("crate.upper"), crate, anchor, GridDirection.East, volume: volume),
+                new BattleUnitPlacement(new EncounterSlotId("crate.lower"), crate, anchor, GridDirection.EastNorth, volume: volume)
+            };
+            var authored = BattleDefinitionBuilder.WithAuthoredUnits(original.Definition, original.EncounterId, placements);
+            Assert.That(authored.Succeeded, Is.True, string.Join(", ", authored.ErrorKeys()));
+            var source = NewGameObject("TrianglePickingScenario").AddComponent<Task11SceneScenarioSource>();
+            source.Seed = new BattleSimulationSeed(authored.Definition, original.EncounterId, original.RuntimeInputs, "Triangle picking test");
+            Bootstrap.GetType().GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(Bootstrap, source);
+            Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+            Bootstrap.DriveFrameForTests(0, 1f / 60);
+            var presentation = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects()
+                .SelectMany(root => root.GetComponentsInChildren<BattlePresentationView>(true)).Single();
+            var decision = presentation.Model.Decision;
+            var actor = decision.ControlledUnitIds.Single();
+            presentation.SelectAction(decision.ActionSetOf(actor).First(id => decision.FindAction(id).Type == ActionType.Attack));
+            foreach (var crateSnapshot in decision.VisibleUnits.Where(unit => unit.Traits.Kind == UnitKind.Object))
+            {
+                var triangle = VolumeFootprint.ResolveTriangles(volume.Directions, anchor, (GridDirection)crateSnapshot.Facing).Single();
+                Assert.That(presentation.SelectAttackTriangle(triangle), Is.True);
+                Assert.That(Field(presentation, "_target"), Is.EqualTo(new UnitId(crateSnapshot.UnitId)));
+            }
+            Bootstrap.StopBattle("triangle-picking-complete"); Bootstrap.ReleaseBattle();
         }
 
         [UnityTest] public IEnumerator MainSceneTimelineDragDeleteAndRevisionRebaseUseRealPlayerPort()

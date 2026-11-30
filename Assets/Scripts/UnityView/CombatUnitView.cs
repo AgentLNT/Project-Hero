@@ -19,6 +19,7 @@ namespace ProjectHero.UnityView
         [SerializeField] private float _heightOffset;
         [SerializeField] private Transform _bodyVisual;
         [SerializeField] private Animator _animator;
+        private FootprintModelView _footprintModel;
         private readonly HashSet<string> _animationTriggers = new HashSet<string>(StringComparer.Ordinal);
         private Vector3 _bodyScale;
         private Vector3 _originalPosition;
@@ -53,9 +54,16 @@ namespace ProjectHero.UnityView
         }
         private Vector3 CellWorld(GridPoint point) => _grid.GridToWorld(point) + Vector3.up * _heightOffset;
         public void ConfigureBody(Transform body, Animator animator) { _bodyVisual = body; _animator = animator; }
+        internal void ConfigureFootprintModel(FootprintModelView model, VolumeSpec volume)
+        {
+            _footprintModel = model;
+            _footprintModel.Configure(volume, _grid.SideLength);
+        }
+
         public void PlayFeedback(string kind)
         {
-            if (kind == "Damage" || kind == "Clash" || kind == "WallImpact" || kind == "Interrupted") _bounceRemaining = .12f;
+            if (_footprintModel == null && (kind == "Damage" || kind == "Clash" || kind == "WallImpact" || kind == "Interrupted"))
+                _bounceRemaining = .12f;
             if (_animator != null && _animationTriggers.Contains(kind)) _animator.SetTrigger(kind);
         }
 
@@ -154,6 +162,7 @@ namespace ProjectHero.UnityView
                 throw new LogicDefinitionException("VIEW_SNAPSHOT_BINDING_MISMATCH", _encounterSlotId);
             LatestSnapshot = snapshot;
             transform.rotation = _grid.transform.rotation * Quaternion.Euler(0, -30 * snapshot.Facing, 0);
+            if (snapshot.IsAlive) _footprintModel?.ShowFacing((GridDirection)snapshot.Facing);
             if (_bodyVisual != null) _bodyVisual.gameObject.SetActive(snapshot.IsAlive);
             Vector3 committed = CellWorld(new GridPoint(snapshot.X, snapshot.Y));
             if (!_interpolating || (_forced && (_to - committed).sqrMagnitude > 0.000001f))

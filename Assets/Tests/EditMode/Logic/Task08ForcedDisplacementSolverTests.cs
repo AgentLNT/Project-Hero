@@ -82,6 +82,64 @@ namespace ProjectHero.Logic.Tests
             return anchor;
         }
 
+        [Test]
+        public void DisjointTrianglesCanMoveToTheSameAnchorInOneBatch()
+        {
+            var grid = new LogicGrid(Wide, useTriangleOccupancy: true);
+            var volume = DirectionalGeometry.ExpandFromBases(new[] { new TrianglePoint(1, 0, 1) },
+                new[] { new TrianglePoint(1, 0, -1) });
+            var origin = new GridPoint(0, 0);
+            var destination = new GridPoint(2, 0);
+            Assert.That(grid.RegisterUnit(U(1), origin, GridDirection.East, volume), Is.Null);
+            Assert.That(grid.RegisterUnit(U(2), origin, GridDirection.EastNorth, volume), Is.Null);
+            var result = Solve(Solver(grid), grid, Wide, Request(1, GridDirection.East, 1), Request(2, GridDirection.East, 1));
+            Assert.That(result.Resolutions.Select(step => step.StopReason), Is.All.EqualTo(ForcedDisplacementStopReason.Completed));
+            Assert.That(grid.ApplyBatchRelocation(result.Relocations), Is.Null);
+            Assert.That(AnchorOf(grid, 1), Is.EqualTo(destination));
+            Assert.That(AnchorOf(grid, 2), Is.EqualTo(destination));
+            Assert.That(grid.UnregisterUnit(U(1)), Is.Null);
+            Assert.That(grid.TryGetTriangleOwner(new TrianglePoint(3, 0, -1), out var owner), Is.True);
+            Assert.That(owner, Is.EqualTo(U(2)));
+            Assert.That(grid.VerifyConsistency(), Is.Null);
+        }
+
+        [TestCase(GridDirection.EastNorth, ForcedDisplacementStopReason.Completed)]
+        [TestCase(GridDirection.East, ForcedDisplacementStopReason.WallUnit)]
+        public void SmallWallOnlyBlocksAnIntersectingTriangle(GridDirection wallFacing, ForcedDisplacementStopReason expected)
+        {
+            var grid = new LogicGrid(Wide, useTriangleOccupancy: true);
+            var volume = DirectionalGeometry.ExpandFromBases(new[] { new TrianglePoint(1, 0, 1) },
+                new[] { new TrianglePoint(1, 0, -1) });
+            Assert.That(grid.RegisterUnit(U(1), new GridPoint(0, 0), GridDirection.East, volume), Is.Null);
+            Assert.That(grid.RegisterUnit(U(2), new GridPoint(2, 0), wallFacing, volume), Is.Null);
+            var snapshots = Snapshot(grid);
+            snapshots[1] = snapshots[1] with { Traits = new UnitTraits(UnitKind.Wall, UnitControl.Passive) };
+            var result = Solver(grid).ResolveAll(new[] { Request(1, GridDirection.East, 1) }, snapshots, Wide, 0);
+            Assert.That(Of(result, 1).StopReason, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void TriangleReservationsAndPathsAllowTouchingButRejectOverlap()
+        {
+            var grid = new LogicGrid(Wide, useTriangleOccupancy: true);
+            var volume = DirectionalGeometry.ExpandFromBases(new[] { new TrianglePoint(1, 0, 1) },
+                new[] { new TrianglePoint(1, 0, -1) });
+            var destination = new GridPoint(0, 0);
+            var left = new GridPoint(-2, 0);
+            var right = new GridPoint(2, 0);
+            Assert.That(grid.RegisterUnit(U(1), left, GridDirection.East, volume), Is.Null);
+            Assert.That(grid.RegisterUnit(U(2), right, GridDirection.EastNorth, volume), Is.Null);
+            Assert.That(grid.RegisterUnit(U(3), new GridPoint(0, 2), GridDirection.East, volume), Is.Null);
+            Assert.That(grid.TryReserve(new Reservation(new ReservationKey(P(1), 0), U(1), destination, 2, 8)), Is.Null);
+            var path = new LogicPathfinder(grid, PathCostRules.FrozenV1, PathSearchRules.FrozenV1);
+            Assert.That(path.FindPath(right, destination, U(2)).Succeeded, Is.True);
+            Assert.That(grid.QueryStartBlock(U(2), destination, 2).IsFree, Is.True);
+            Assert.That(grid.QueryStartBlock(U(3), destination, 2).ReleaseTick, Is.EqualTo(8));
+            Assert.That(grid.TryReserve(new Reservation(new ReservationKey(P(2), 0), U(2), destination, 2, 8)), Is.Null);
+            Assert.That(grid.TryReserve(new Reservation(new ReservationKey(P(3), 0), U(3), destination, 2, 8)),
+                Is.EqualTo(LogicGridCodes.LOGIC_GRID_RESERVED_BY_OTHER));
+        }
+
         [TestCase(false, ForcedDisplacementStopReason.WallUnit, 0)]
         [TestCase(true, ForcedDisplacementStopReason.Completed, 2)]
         public void AWallBlocksOnlyWhenItsOwnDisplacementDoesNotClearTheSpace(

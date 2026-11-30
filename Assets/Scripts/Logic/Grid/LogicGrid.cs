@@ -66,9 +66,11 @@ namespace ProjectHero.Logic.Grid
         private readonly Dictionary<GridPoint, List<ReservationKey>> _reservationHolders =
             new Dictionary<GridPoint, List<ReservationKey>>();
 
-        public LogicGrid(GridBoundaryDefinition boundary, IReadOnlyList<GridPoint> staticWalls = null)
+        public LogicGrid(GridBoundaryDefinition boundary, IReadOnlyList<GridPoint> staticWalls = null,
+            bool useTriangleOccupancy = false)
         {
             _boundary = boundary ?? throw new ArgumentNullException(nameof(boundary));
+            UseTriangleOccupancy = useTriangleOccupancy;
             if (staticWalls == null || staticWalls.Count == 0) return;
             _staticWalls = new HashSet<GridPoint>(staticWalls);
             foreach (var cell in staticWalls)
@@ -81,7 +83,7 @@ namespace ProjectHero.Logic.Grid
         internal bool TouchesStaticWall(GridPoint anchor, IReadOnlyList<GridPoint> cells)
         {
             if (_staticWalls == null) return false;
-            if (HasStaticWall(anchor)) return true;
+            if (!UseTriangleOccupancy && HasStaticWall(anchor)) return true;
             foreach (var cell in cells)
                 if (HasStaticWall(cell)) return true;
             return false;
@@ -89,11 +91,12 @@ namespace ProjectHero.Logic.Grid
 
         /// <summary>Encounter 的合法网格边界（唯一的空间搜索边界）。</summary>
         public GridBoundaryDefinition Boundary => _boundary;
+        public bool UseTriangleOccupancy { get; }
 
         /// <summary>Detached candidate workspace. Immutable geometry/records are shared; every writable index and row is copied.</summary>
         internal LogicGrid CopyForPreview()
         {
-            var copy = new LogicGrid(_boundary, _staticWalls == null ? null : new List<GridPoint>(_staticWalls));
+            var copy = new LogicGrid(_boundary, _staticWalls == null ? null : new List<GridPoint>(_staticWalls), UseTriangleOccupancy);
             foreach (var pair in _rows)
             {
                 var row = pair.Value;
@@ -140,7 +143,7 @@ namespace ProjectHero.Logic.Grid
         }
 
         /// <summary>候选点是否同时满足奇偶与 Encounter 边界。</summary>
-        public bool IsLegalGridPoint(GridPoint point) => _boundary.Contains(point) && !HasStaticWall(point);
+        public bool IsLegalGridPoint(GridPoint point) => _boundary.Contains(point) && (UseTriangleOccupancy || !HasStaticWall(point));
 
         // ————————————————————————————————————————————————————————————
         // 单位注册 / 注销
@@ -172,7 +175,7 @@ namespace ProjectHero.Logic.Grid
 
             if (!_boundary.Contains(origin))
                 return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
-            if (HasStaticWall(origin)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
+            if (!UseTriangleOccupancy && HasStaticWall(origin)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
 
             if (!GridDirectionInfo.IsValidIndex((int)facing))
                 return LogicGridCodes.LOGIC_GRID_VOLUME_TABLE_NOT_CANONICAL;
@@ -186,6 +189,7 @@ namespace ProjectHero.Logic.Grid
             // footprint 与现有权威占位相交 ⇒ 整体拒绝（不是"后写覆盖"）。
             for (int i = 0; i < cells.Count; i++)
             {
+                if (UseTriangleOccupancy && !_boundary.Contains(cells[i])) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
                 if (HasStaticWall(cells[i])) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
                 if (_cellOwner.TryGetValue(cells[i], out long owner) && owner != unitId.Value)
                     return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
@@ -235,6 +239,7 @@ namespace ProjectHero.Logic.Grid
         /// </summary>
         public string RegisterUnitWithPointFootprint(UnitId unitId, GridPoint origin, GridDirection facing)
         {
+            if (UseTriangleOccupancy) return LogicGridCodes.LOGIC_GRID_VOLUME_TABLE_NOT_CANONICAL;
             if (_rows.ContainsKey(unitId.Value))
                 return LogicGridCodes.LOGIC_GRID_UNIT_ALREADY_REGISTERED;
             if (!_boundary.Contains(origin))
@@ -275,13 +280,16 @@ namespace ProjectHero.Logic.Grid
                 : (IReadOnlyList<TrianglePoint>)Array.Empty<TrianglePoint>();
 
         private void IndexRow(UnitRow row)
-        {            for (int i = 0; i < row.Cells.Count; i++) _cellOwner[row.Cells[i]] = row.UnitId.Value;
+        {
+            if (!UseTriangleOccupancy)
+                for (int i = 0; i < row.Cells.Count; i++) _cellOwner[row.Cells[i]] = row.UnitId.Value;
             for (int i = 0; i < row.Triangles.Count; i++) _triangleOwner[row.Triangles[i]] = row.UnitId.Value;
         }
 
         private void DeindexRow(UnitRow row)
         {
-            for (int i = 0; i < row.Cells.Count; i++) _cellOwner.Remove(row.Cells[i]);
+            if (!UseTriangleOccupancy)
+                for (int i = 0; i < row.Cells.Count; i++) _cellOwner.Remove(row.Cells[i]);
             for (int i = 0; i < row.Triangles.Count; i++) _triangleOwner.Remove(row.Triangles[i]);
         }
 
@@ -317,9 +325,15 @@ namespace ProjectHero.Logic.Grid
         public IReadOnlyList<TrianglePoint> TrianglesOf(UnitId unitId)
             => _rows.TryGetValue(unitId.Value, out UnitRow row) ? row.Triangles : Array.Empty<TrianglePoint>();
 
-        /// <summary>该格当前的占位所有者（无则 false）。</summary>
+        /// <summary>点查询返回首个规范所有者。三角占位中的共享顶点可用 UnitsInCellsOrdered 查询所有单位。</summary>
         public bool TryGetCellOwner(GridPoint cell, out UnitId owner)
         {
+            if (UseTriangleOccupancy)
+            {
+                var touching = UnitsInCellsOrdered(new[] { cell });
+                owner = touching.Count > 0 ? touching[0] : default;
+                return touching.Count > 0;
+            }
             if (_cellOwner.TryGetValue(cell, out long value))
             {
                 owner = new UnitId(value);
@@ -341,7 +355,7 @@ namespace ProjectHero.Logic.Grid
             return false;
         }
 
-        /// <summary>该格是否被 <paramref name="ignore"/> 之外的单位占用（自身重叠不算阻塞）。</summary>
+        /// <summary>历史顶点占位的点阻挡查询。三角占位使用 ValidateDestinationFor 检查实际体积。</summary>
         public bool IsCellBlockedFor(GridPoint cell, UnitId ignore)
             => HasStaticWall(cell) || (_cellOwner.TryGetValue(cell, out long owner) && owner != ignore.Value);
 
@@ -353,6 +367,14 @@ namespace ProjectHero.Logic.Grid
         public IReadOnlyList<UnitId> UnitsInCellsOrdered(IReadOnlyList<GridPoint> cells, UnitId? ignore = null)
         {
             var ids = new List<long>();
+            if (UseTriangleOccupancy)
+            {
+                if (cells == null || cells.Count == 0) return Array.Empty<UnitId>();
+                var query = new HashSet<GridPoint>(cells);
+                foreach (var pair in _rows)
+                    if (pair.Key != ignore?.Value && query.Overlaps(pair.Value.Cells)) ids.Add(pair.Key);
+                return ToSortedUnitIds(ids);
+            }
             var seen = new HashSet<long>();
             if (cells != null)
             {
@@ -423,13 +445,25 @@ namespace ProjectHero.Logic.Grid
             if (reservation == null) return LogicGridCodes.LOGIC_GRID_RESERVATION_INTERVAL_INVALID;
             if (reservation.StepIndex < 0 || reservation.EndTick <= reservation.StartTick)
                 return LogicGridCodes.LOGIC_GRID_RESERVATION_INTERVAL_INVALID;
-            if (HasStaticWall(reservation.Cell)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
+            if (!UseTriangleOccupancy && HasStaticWall(reservation.Cell)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
             if (_reservations.ContainsKey(reservation.Key))
                 return LogicGridCodes.LOGIC_GRID_RESERVATION_DUPLICATE_KEY;
 
+            if (UseTriangleOccupancy)
+            {
+                if (!_rows.TryGetValue(reservation.UnitId.Value, out var row)) return LogicGridCodes.LOGIC_GRID_UNIT_UNKNOWN;
+                if (!_boundary.Contains(reservation.Cell)) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
+                var cells = ResolveCells(row, reservation.Cell, row.Facing);
+                foreach (var cell in cells)
+                    if (!_boundary.Contains(cell)) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
+                if (TouchesStaticWall(reservation.Cell, cells)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
+                foreach (var existing in ReservationsOverlappingTriangles(ResolveTriangles(row, reservation.Cell, row.Facing)))
+                    if (!CanCoexistTimeDisjointSameUnit(existing, reservation)) return LogicGridCodes.LOGIC_GRID_RESERVED_BY_OTHER;
+            }
+
             if (_reservationHolders.TryGetValue(reservation.Cell, out List<ReservationKey> holders))
             {
-                for (int i = 0; i < holders.Count; i++)
+                for (int i = 0; !UseTriangleOccupancy && i < holders.Count; i++)
                 {
                     ReservationKey holder = holders[i];
                     if (holder.Equals(reservation.Key)) continue;
@@ -577,6 +611,9 @@ namespace ProjectHero.Logic.Grid
             IReadOnlyList<TrianglePoint> triangles = ResolveTriangles(row, to, facing);
             IReadOnlyList<GridPoint> cells = ResolveCells(row, to, facing);
             if (TouchesStaticWall(to, cells)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
+            if (UseTriangleOccupancy)
+                foreach (var cell in cells)
+                    if (!_boundary.Contains(cell)) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
             DeindexRow(row);
             for (int i = 0; i < cells.Count; i++)
             {
@@ -673,9 +710,7 @@ namespace ProjectHero.Logic.Grid
             return null;
         }
 
-        /// <summary>Reservations protect the future body as well as its anchor, using the same
-        /// footprint as CommitAnchor. Like anchor reservations, future bodies conservatively block
-        /// the whole path query; this does not introduce time-dependent pathfinding.</summary>
+        /// <summary>Future bodies conservatively block the whole path query, using the same footprint as CommitAnchor.</summary>
         internal bool DestinationOverlapsReservedBody(UnitId unitId, GridPoint to, GridDirection facing)
         {
             using var intersecting = EnumerateReservedBodiesOverlapping(unitId, to, facing).GetEnumerator();
@@ -685,6 +720,12 @@ namespace ProjectHero.Logic.Grid
         internal IEnumerable<Reservation> EnumerateReservedBodiesOverlapping(UnitId unitId, GridPoint to, GridDirection facing)
         {
             if (!_rows.TryGetValue(unitId.Value, out UnitRow mover)) yield break;
+            if (UseTriangleOccupancy)
+            {
+                foreach (var reservation in ReservationsOverlappingTriangles(ResolveTriangles(mover, to, facing)))
+                    if (reservation.UnitId != unitId) yield return reservation;
+                yield break;
+            }
             var cells = new HashSet<GridPoint>(ResolveCells(mover, to, facing));
             var triangles = new HashSet<TrianglePoint>(ResolveTriangles(mover, to, facing));
             foreach (var reservation in _reservations.Values)
@@ -694,6 +735,15 @@ namespace ProjectHero.Logic.Grid
                     || triangles.Overlaps(ResolveTriangles(other, reservation.Cell, other.Facing)))
                     yield return reservation;
             }
+        }
+
+        internal IEnumerable<Reservation> ReservationsOverlappingTriangles(IReadOnlyList<TrianglePoint> triangles)
+        {
+            var area = new HashSet<TrianglePoint>(triangles);
+            foreach (var reservation in _reservations.Values)
+                if (_rows.TryGetValue(reservation.UnitId.Value, out var owner)
+                    && area.Overlaps(ResolveTriangles(owner, reservation.Cell, owner.Facing)))
+                    yield return reservation;
         }
 
         /// <summary>登记/清除该单位下一次移动的目的格（启动门禁空间查询的只读输入）。</summary>
@@ -746,6 +796,8 @@ namespace ProjectHero.Logic.Grid
         {
             if (!_boundary.Contains(destination))
                 return SpaceBlockQueryResult.Terminal("destination-out-of-bounds:" + destination);
+            if (UseTriangleOccupancy)
+                return QueryTriangleStartBlock(unitId, destination, tick, activeReleaseTickOf);
             if (HasStaticWall(destination))
                 return SpaceBlockQueryResult.Terminal("destination-static-wall:" + destination);
 
@@ -783,6 +835,34 @@ namespace ProjectHero.Logic.Grid
             return retryable ? SpaceBlockQueryResult.Retryable(releaseTick, detail) : SpaceBlockQueryResult.Free;
         }
 
+        private SpaceBlockQueryResult QueryTriangleStartBlock(UnitId unitId, GridPoint destination, long tick,
+            Func<UnitId, long?> activeReleaseTickOf)
+        {
+            if (!_rows.TryGetValue(unitId.Value, out var row)) return SpaceBlockQueryResult.Terminal("unknown-unit");
+            var cells = ResolveCells(row, destination, row.Facing);
+            foreach (var cell in cells)
+                if (!_boundary.Contains(cell)) return SpaceBlockQueryResult.Terminal("destination-out-of-bounds:" + cell);
+            if (TouchesStaticWall(destination, cells)) return SpaceBlockQueryResult.Terminal("destination-static-wall:" + destination);
+
+            var triangles = ResolveTriangles(row, destination, row.Facing);
+            long releaseTick = tick;
+            foreach (var blocker in UnitsInTrianglesOrdered(triangles, unitId))
+            {
+                long? release = activeReleaseTickOf?.Invoke(blocker);
+                if (!release.HasValue || release.Value <= tick || release.Value == long.MaxValue)
+                    return SpaceBlockQueryResult.Terminal("occupancy-without-finite-release:unit=" + blocker.Value);
+                releaseTick = Math.Max(releaseTick, release.Value);
+            }
+            foreach (var reservation in ReservationsOverlappingTriangles(triangles))
+            {
+                if (reservation.UnitId == unitId) continue;
+                if (reservation.EndTick <= tick || reservation.EndTick == long.MaxValue)
+                    return SpaceBlockQueryResult.Terminal("reservation-without-future-release:" + reservation);
+                releaseTick = Math.Max(releaseTick, reservation.EndTick);
+            }
+            return releaseTick > tick ? SpaceBlockQueryResult.Retryable(releaseTick, "footprint") : SpaceBlockQueryResult.Free;
+        }
+
         /// <summary>
         /// 面向冻结的 <c>ActionStartGateContext.SpaceBlockUntilTickOf(Func&lt;UnitId,long?&gt;)</c>
         /// 的适配器：<c>Free ⇒ null</c>、<c>Retryable ⇒ ReleaseTick</c>、
@@ -818,7 +898,7 @@ namespace ProjectHero.Logic.Grid
             foreach (KeyValuePair<long, UnitRow> pair in _rows)
             {
                 UnitRow row = pair.Value;
-                for (int i = 0; i < row.Cells.Count; i++)
+                for (int i = 0; !UseTriangleOccupancy && i < row.Cells.Count; i++)
                 {
                     if (!_cellOwner.TryGetValue(row.Cells[i], out long owner) || owner != pair.Key)
                         return LogicGridCodes.LOGIC_GRID_OWNERSHIP_CONTRADICTION +
@@ -892,7 +972,7 @@ namespace ProjectHero.Logic.Grid
                 BatchRelocation relocation = relocations[i];
                 if (row.Anchor.X != relocation.ExpectedFrom.X || row.Anchor.Y != relocation.ExpectedFrom.Y)
                     return LogicGridCodes.LOGIC_GRID_BATCH_EXPECTED_FROM_MISMATCH;
-                for (int c = 0; c < row.Cells.Count; c++)
+                for (int c = 0; !UseTriangleOccupancy && c < row.Cells.Count; c++)
                 {
                     if (!_cellOwner.TryGetValue(row.Cells[c], out long owner) || owner != row.UnitId.Value)
                         return LogicGridCodes.LOGIC_GRID_OWNERSHIP_CONTRADICTION + ":source=" + row.Cells[c];
@@ -930,7 +1010,11 @@ namespace ProjectHero.Logic.Grid
                 // —— 6. 待抢占 Reservation 必须已清理 ——
                 // 多持有者时逐条判定（"任何一条仍属于别的计划"就不得提交），
                 // 一格一条的既有形状下与冻结版本逐字等价。
-                for (int c = 0; c < cells.Count; c++)
+                if (UseTriangleOccupancy)
+                    foreach (var reservation in ReservationsOverlappingTriangles(triangles))
+                        if (reservation.UnitId != row.UnitId)
+                            return LogicGridCodes.LOGIC_GRID_BATCH_RESERVATION_NOT_CLEARED + ":plan=" + reservation.ActionPlanId;
+                for (int c = 0; !UseTriangleOccupancy && c < cells.Count; c++)
                 {
                     if (!_reservationHolders.TryGetValue(cells[c], out List<ReservationKey> holders)) continue;
                     for (int h = 0; h < holders.Count; h++)
@@ -960,7 +1044,7 @@ namespace ProjectHero.Logic.Grid
             var claimedTriangles = new Dictionary<TrianglePoint, int>();
             for (int i = 0; i < relocations.Count; i++)
             {
-                for (int c = 0; c < targetCells[i].Length; c++)
+                for (int c = 0; !UseTriangleOccupancy && c < targetCells[i].Length; c++)
                 {
                     if (claimed.TryGetValue(targetCells[i][c], out int other) && other != i)
                         return LogicGridCodes.LOGIC_GRID_BATCH_TARGET_OVERLAP;

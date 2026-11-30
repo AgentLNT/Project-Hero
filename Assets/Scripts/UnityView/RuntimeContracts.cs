@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using UnityEngine;
 
 namespace ProjectHero.Core.Compatibility.Runtime
@@ -67,12 +68,16 @@ namespace ProjectHero.Core.Compatibility.Runtime
             Logic.Definitions.BattleDefinition definition,
             Logic.Ids.EncounterDefinitionId encounterId,
             Logic.Initialization.BattleRuntimeInputs runtimeInputs,
-            string inputSummary)
+            string inputSummary,
+            IDictionary<Logic.Ids.UnitDefinitionId, GameObject> unitVisuals = null)
         {
             Definition = definition;
             EncounterId = encounterId;
             RuntimeInputs = runtimeInputs;
             InputSummary = inputSummary ?? string.Empty;
+            UnitVisuals = new ReadOnlyDictionary<Logic.Ids.UnitDefinitionId, GameObject>(
+                unitVisuals == null ? new Dictionary<Logic.Ids.UnitDefinitionId, GameObject>()
+                    : new Dictionary<Logic.Ids.UnitDefinitionId, GameObject>(unitVisuals));
         }
 
         public Logic.Definitions.BattleDefinition Definition { get; }
@@ -82,6 +87,7 @@ namespace ProjectHero.Core.Compatibility.Runtime
         public Logic.Initialization.BattleRuntimeInputs RuntimeInputs { get; }
 
         public string InputSummary { get; }
+        public IReadOnlyDictionary<Logic.Ids.UnitDefinitionId, GameObject> UnitVisuals { get; }
 
         public string BattleDefinitionHash => Definition != null ? Definition.BattleDefinitionHashValue : string.Empty;
 

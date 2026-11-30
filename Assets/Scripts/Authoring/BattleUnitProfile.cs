@@ -14,6 +14,10 @@ namespace ProjectHero.Authoring
         public string DefinitionId = "unit.wall.stone";
         public UnitKind Kind = UnitKind.Wall;
         public UnitControl Control = UnitControl.Passive;
+        [Tooltip("从共享单位体积中选择形状。")]
+        public ProjectHero.Core.Grid.UnitVolume CustomVolume;
+        [Tooltip("场景中的视觉模型。")]
+        public GameObject VisualPrefab;
         public string VolumeId = "unit_volume.hex.radius_1";
         public string ActionSetId = LegacyIdMigrationManifest.ActionSetRadius1;
         [Min(0.01f)] public float HitPoints = 5000f;
@@ -21,22 +25,31 @@ namespace ProjectHero.Authoring
         [Min(0)] public float ActionSpeed = 20f;
         [Min(0)] public float MoveSpeed = 20f;
 
+        private VolumeIdMigration RegisteredVolume => CustomVolume == null ? null
+            : LegacyIdMigrationManifest.FindVolume(LegacyAssetResolver.ResolveGuid(CustomVolume));
+
         public UnitDefinition BuildDefinition()
         {
+            string volumeId = CustomVolume == null ? VolumeId
+                : RegisteredVolume?.FinalVolumeSpecId ?? CustomVolume.ConfigurationId;
             return new UnitDefinition(new UnitDefinitionId(DefinitionId), 1f, 1f, ActionSpeed, MoveSpeed,
                 null, HitPoints,
-                Control == UnitControl.Passive ? default : new ActionSetId(ActionSetId), new VolumeSpecId(VolumeId))
+                Control == UnitControl.Passive ? default : new ActionSetId(ActionSetId),
+                new VolumeSpecId(volumeId))
             {
                 Traits = new UnitTraits(Kind, Control),
                 ScalarControlResistanceUnits = MomentumQuantizer.QuantizeLegacyMomentumUnits(ImpactResistance)
             };
         }
+
+        internal VolumeSpec BuildCustomVolume() => CustomVolume == null || RegisteredVolume != null ? null
+            : Compatibility.LegacyGridDefinitionConverter.ConvertVolume(CustomVolume.ConfigurationId, CustomVolume);
     }
 
     public sealed class BattleUnitPlacement
     {
         public BattleUnitPlacement(EncounterSlotId slotId, UnitDefinition unit, GridPoint position,
-            GridDirection facing, FactionId factionId = default, ControllerId controllerId = default)
+            GridDirection facing, FactionId factionId = default, ControllerId controllerId = default, VolumeSpec volume = null)
         {
             SlotId = slotId;
             Unit = unit;
@@ -44,6 +57,7 @@ namespace ProjectHero.Authoring
             Facing = facing;
             FactionId = factionId;
             ControllerId = controllerId;
+            Volume = volume;
         }
 
         public EncounterSlotId SlotId { get; }
@@ -52,6 +66,7 @@ namespace ProjectHero.Authoring
         public GridDirection Facing { get; }
         public FactionId FactionId { get; }
         public ControllerId ControllerId { get; }
+        public VolumeSpec Volume { get; }
     }
 
     public enum BattleUnitController { None, Player, EnemyAi }
@@ -76,6 +91,6 @@ namespace ProjectHero.Authoring
                     BattleUnitController.Player => new ControllerId(LegacyIdMigrationManifest.ControllerPlayer),
                     BattleUnitController.EnemyAi => new ControllerId(LegacyIdMigrationManifest.ControllerEnemyAi),
                     _ => default
-                });
+                }, Profile == null ? null : Profile.BuildCustomVolume());
     }
 }
