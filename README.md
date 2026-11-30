@@ -31,7 +31,12 @@
 | Assets/Prefab/ | 原型 Prefab；现有诊断工具使用此稳定路径 |
 | Assets/Scenes/、Diagnostics/Editor/ | 生产场景与编辑器旧系统对照场景 |
 | Assets/Tests/ | EditMode / PlayMode 验证，读取各自程序集定义 |
-| Assets/Settings/、TextMesh Pro/、Resources/ | 渲染设置、第三方资源与 Resources 约定入口 |
+| Assets/Input/ | 输入动作资产及其生成的 C# 封装 |
+| Assets/Resources/ActionLibrary/、GeneratedActions/ | 动作库与攻击范围资产 |
+| Assets/Resources/Unit Volume/ | 单位共享的逻辑体积，由配置引用 |
+| Assets/Resources/BattleUnits/ | 作战单位与环境单位的配置 |
+| Assets/Resources/UISprite/ | 界面图标 |
+| Assets/Settings/、Assets/TextMesh Pro/ | 渲染设置与第三方文字资源 |
 | Packages/、ProjectSettings/ | Unity 包依赖和项目设置 |
 
 Library、Logs、UserSettings 等为本地生成目录，沿用现有忽略规则，不手动移动或提交。
