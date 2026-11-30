@@ -8,6 +8,10 @@ namespace ProjectHero.EditorTools
 {
     internal sealed class ShapeCanvas : VisualElement
     {
+        private const float RowHeight = .8660254f;
+        private static readonly Color RangeLineColor = new Color32(84, 232, 129, 184);
+        private static readonly Color RangeXColor = new Color32(219, 255, 115, 255);
+        private static readonly Color RangeYColor = new Color32(99, 255, 212, 255);
         public Func<bool> BeginStroke;
         public Action<TrianglePoint, bool> Paint;
         public Action EndStroke;
@@ -15,6 +19,7 @@ namespace ProjectHero.EditorTools
         public bool HasFitted { get; private set; }
         private readonly HashSet<TrianglePoint> selected = new HashSet<TrianglePoint>();
         private readonly HashSet<TrianglePoint> reference = new HashSet<TrianglePoint>();
+        private readonly List<Label> rangeLabels = new List<Label>();
         private float scale = 42;
         private Vector2 pan;
         private int direction;
@@ -24,6 +29,9 @@ namespace ProjectHero.EditorTools
         private bool erase;
         private Vector2 last;
         private TrianglePoint? hovered;
+        private bool showRanges;
+        private int rangeX;
+        private int rangeY;
         private Vector2 Origin => contentRect.center + pan;
 
         public ShapeCanvas()
@@ -31,18 +39,19 @@ namespace ProjectHero.EditorTools
             AddToClassList("shape-canvas");
             focusable = true;
             generateVisualContent += Draw;
+            RegisterCallback<GeometryChangedEvent>(_ => UpdateRangeLabels());
             RegisterCallback<PointerDownEvent>(Down);
             RegisterCallback<PointerMoveEvent>(Move);
             RegisterCallback<PointerUpEvent>(Up);
             RegisterCallback<PointerCaptureOutEvent>(_ => Finish());
             RegisterCallback<PointerCancelEvent>(_ => Finish());
-            RegisterCallback<PointerLeaveEvent>(_ => { hovered = null; MarkDirtyRepaint(); });
+            RegisterCallback<PointerLeaveEvent>(_ => { hovered = null; Hover?.Invoke(null); MarkDirtyRepaint(); });
             RegisterCallback<WheelEvent>(e =>
             {
                 Vector2 before = (e.localMousePosition - Origin) / scale;
                 scale = Mathf.Clamp(scale * Mathf.Exp(-e.delta.y * .07f), 12, 160);
                 pan = e.localMousePosition - contentRect.center - before * scale;
-                MarkDirtyRepaint(); e.StopPropagation();
+                UpdateRangeLabels(); MarkDirtyRepaint(); e.StopPropagation();
             });
         }
 
@@ -58,18 +67,27 @@ namespace ProjectHero.EditorTools
             MarkDirtyRepaint();
         }
 
+        public void SetRanges(bool visible, int x, int y)
+        {
+            if (showRanges == visible && rangeX == x && rangeY == y) return;
+            showRanges = visible;
+            rangeX = x;
+            rangeY = y;
+            UpdateRangeLabels(); MarkDirtyRepaint();
+        }
+
         public void Fit()
         {
             if (contentRect.width < 1 || contentRect.height < 1) return;
             Vector2 min = new Vector2(-2, -2), max = new Vector2(2, 2);
             foreach (var p in CombinedPoints())
             {
-                min = Vector2.Min(min, new Vector2((p.X - 1f) * .5f, -(p.Y + 1f) * .8660254f));
-                max = Vector2.Max(max, new Vector2((p.X + 1f) * .5f, -(p.Y - 1f) * .8660254f));
+                min = Vector2.Min(min, new Vector2((p.X - 1f) * .5f, -(p.Y + 1f) * RowHeight));
+                max = Vector2.Max(max, new Vector2((p.X + 1f) * .5f, -(p.Y - 1f) * RowHeight));
             }
             scale = Mathf.Clamp(Mathf.Min((contentRect.width - 64) / (max.x - min.x), (contentRect.height - 64) / (max.y - min.y)), 12, 80);
             pan = -(min + max) * .5f * scale;
-            HasFitted = true; MarkDirtyRepaint();
+            HasFitted = true; UpdateRangeLabels(); MarkDirtyRepaint();
         }
 
         private IEnumerable<TrianglePoint> CombinedPoints()
@@ -78,7 +96,7 @@ namespace ProjectHero.EditorTools
             foreach (var point in reference) yield return point;
         }
 
-        private Vector2 Position(float x, float y) => Origin + new Vector2(x * .5f, -y * .8660254f) * scale;
+        private Vector2 Position(float x, float y) => Origin + new Vector2(x * .5f, -y * RowHeight) * scale;
         private void Triangle(Painter2D painter, TrianglePoint point)
         {
             painter.BeginPath();
@@ -91,7 +109,7 @@ namespace ProjectHero.EditorTools
         private TrianglePoint? Hit(Vector2 local)
         {
             Vector2 grid = local - Origin;
-            float x = grid.x * 2 / scale, y = -grid.y / (.8660254f * scale);
+            float x = grid.x * 2 / scale, y = -grid.y / (RowHeight * scale);
             int bx = Mathf.FloorToInt(x), by = Mathf.FloorToInt(y);
             for (int xx = bx - 1; xx <= bx + 1; xx++)
             for (int yy = by - 1; yy <= by + 1; yy++)
@@ -123,7 +141,7 @@ namespace ProjectHero.EditorTools
             hovered = Hit(here); Hover?.Invoke(hovered);
             if (pointer == e.pointerId)
             {
-                if (panning) pan += here - last;
+                if (panning) { pan += here - last; UpdateRangeLabels(); }
                 else
                 {
                     int samples = Mathf.CeilToInt(Vector2.Distance(last, here) / (scale * .15f));
@@ -153,6 +171,75 @@ namespace ProjectHero.EditorTools
             pointer = -1;
         }
 
+        private (int First, int Last) VisibleRanges()
+        {
+            Rect rect = contentRect;
+            Vector2 o = Origin;
+            float left = (rect.xMin - o.x) * 2 / scale, right = (rect.xMax - o.x) * 2 / scale;
+            float top = (rect.yMin - o.y) / (RowHeight * scale), bottom = (rect.yMax - o.y) / (RowHeight * scale);
+            float nearX = Mathf.Max(0, left, -right), nearY = Mathf.Max(0, top, -bottom);
+            float farX = Mathf.Max(Mathf.Abs(left), Mathf.Abs(right)), farY = Mathf.Max(Mathf.Abs(top), Mathf.Abs(bottom));
+            return (Mathf.Max(1, Mathf.FloorToInt(Mathf.Max(nearY, (nearX + nearY) * .5f))),
+                Mathf.CeilToInt(Mathf.Max(farY, (farX + farY) * .5f)));
+        }
+
+        private void UpdateRangeLabels()
+        {
+            int used = 0;
+            float axis = Origin.y;
+            if (showRanges && contentRect.width >= 1 && axis >= 20 && axis <= contentRect.height)
+            {
+                var (first, last) = VisibleRanges();
+                int stride = Mathf.CeilToInt(26 / scale);
+                for (int ring = first; ring <= last; ring++)
+                {
+                    bool highlighted = ring == rangeX || ring == rangeY;
+                    if (!highlighted && (ring % stride != 0 || Mathf.Abs(ring - rangeX) < stride || Mathf.Abs(ring - rangeY) < stride))
+                        continue;
+                    float x = Position(2f * ring, 0).x;
+                    if (x < 18 || x > contentRect.width - 18) x = Position(-2f * ring, 0).x;
+                    if (x < 18 || x > contentRect.width - 18) continue;
+                    if (used == rangeLabels.Count)
+                    {
+                        var extra = new Label { pickingMode = PickingMode.Ignore };
+                        extra.AddToClassList("range-label");
+                        rangeLabels.Add(extra); Add(extra);
+                    }
+                    var label = rangeLabels[used++];
+                    label.text = ring.ToString();
+                    label.style.left = x - 17;
+                    label.style.top = axis - (ring == rangeY && rangeY != rangeX && Math.Abs((long)rangeY - rangeX) < stride ? 34 : 17);
+                    label.style.display = DisplayStyle.Flex;
+                    var color = ColorForRange(ring);
+                    color.a = 1;
+                    label.style.color = color;
+                    label.EnableInClassList("range-label--boundary", highlighted);
+                }
+            }
+            for (int index = used; index < rangeLabels.Count; index++) rangeLabels[index].style.display = DisplayStyle.None;
+        }
+
+        private Color ColorForRange(int ring) => ring == rangeX ? RangeXColor : ring == rangeY ? RangeYColor : RangeLineColor;
+
+        private void DrawRanges(Painter2D painter)
+        {
+            var (first, last) = VisibleRanges();
+            for (int ring = first; ring <= last; ring++)
+            {
+                bool highlighted = ring == rangeX || ring == rangeY;
+                painter.lineWidth = highlighted ? 2.2f : 1.05f;
+                painter.strokeColor = ColorForRange(ring);
+                painter.BeginPath();
+                painter.MoveTo(Position(2f * ring, 0));
+                painter.LineTo(Position(ring, ring));
+                painter.LineTo(Position(-ring, ring));
+                painter.LineTo(Position(-2f * ring, 0));
+                painter.LineTo(Position(-ring, -ring));
+                painter.LineTo(Position(ring, -ring));
+                painter.ClosePath(); painter.Stroke();
+            }
+        }
+
         private void Draw(MeshGenerationContext context)
         {
             if (contentRect.width < 1 || contentRect.height < 1) return;
@@ -160,8 +247,8 @@ namespace ProjectHero.EditorTools
             var o = Origin;
             int xmin = Mathf.FloorToInt(-o.x * 2 / scale) - 2;
             int xmax = Mathf.CeilToInt((contentRect.width - o.x) * 2 / scale) + 2;
-            int ymin = Mathf.FloorToInt((o.y - contentRect.height) / (.8660254f * scale)) - 1;
-            int ymax = Mathf.CeilToInt(o.y / (.8660254f * scale)) + 1;
+            int ymin = Mathf.FloorToInt((o.y - contentRect.height) / (RowHeight * scale)) - 1;
+            int ymax = Mathf.CeilToInt(o.y / (RowHeight * scale)) + 1;
             var fill = unit ? new Color(.2f, .72f, .86f, .78f) : new Color(.95f, .48f, .25f, .8f);
             for (int x = xmin; x <= xmax; x++)
             for (int y = ymin; y <= ymax; y++)
@@ -184,6 +271,7 @@ namespace ProjectHero.EditorTools
                     p.lineWidth = 2; p.strokeColor = Color.white; Triangle(p, point); p.Stroke();
                 }
             }
+            if (showRanges) DrawRanges(p);
             p.lineWidth = 2; p.strokeColor = new Color(1, .83f, .34f);
             p.BeginPath(); p.MoveTo(o - Vector2.right * 7); p.LineTo(o + Vector2.right * 7);
             p.MoveTo(o - Vector2.up * 7); p.LineTo(o + Vector2.up * 7); p.Stroke();

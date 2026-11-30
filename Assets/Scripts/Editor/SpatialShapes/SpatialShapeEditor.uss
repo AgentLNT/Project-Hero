@@ -8,6 +8,19 @@
 .workspace { flex-grow: 1; min-width: 0; }
 .canvas-title { padding: 12px; -unity-font-style: bold; }
 .canvas-legend { padding-left: 12px; padding-right: 12px; padding-bottom: 8px; white-space: normal; }
+.range-toolbar { padding-left: 8px; padding-right: 8px; padding-bottom: 5px; }
+.range-fields, .range-actions { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.range-fields > Toggle { margin-right: 16px; }
+.range-distance { width: 126px; margin-right: 8px; }
+.range-distance .unity-base-field__label { min-width: 45px; }
+.range-actions > Button { margin-top: 3px; margin-bottom: 3px; }
+.range-label {
+    position: absolute;
+    width: 34px;
+    font-size: 10px;
+    -unity-text-align: middle-center;
+}
+.range-label--boundary { -unity-font-style: bold; }
 .hidden { display: none; }
 .shape-canvas { flex-grow: 1; min-height: 260px; overflow: hidden; background-color: #17212c; }
 .status { padding: 8px; white-space: normal; }

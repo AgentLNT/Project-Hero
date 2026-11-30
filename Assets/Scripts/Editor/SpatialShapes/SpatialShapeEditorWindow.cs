@@ -41,6 +41,10 @@ namespace ProjectHero.EditorTools
         private HelpBox referenceValidation;
         private Label savePathLabel;
         private Label legend;
+        private VisualElement rangeActions;
+        private int rangeX = 1;
+        private int rangeY = 2;
+        private bool showRangeLines = true;
         private bool eraser;
         private int presetRadius = 1;
         private string preset = "圆形";
@@ -190,12 +194,13 @@ namespace ProjectHero.EditorTools
             legend = new Label();
             legend.AddToClassList("canvas-legend");
             workspace.Add(legend);
+            workspace.Add(MakeRangeToolbar());
             canvas = new ShapeCanvas
             {
                 BeginStroke = () => { if (!CanEdit()) return false; Record("绘制范围"); strokeGroup = Undo.GetCurrentGroup(); return true; },
                 Paint = Paint,
                 EndStroke = () => Undo.CollapseUndoOperations(strokeGroup),
-                Hover = p => Notify(p.HasValue ? $"三角格 ({p.Value.X}, {p.Value.Y}, {p.Value.T})" : "" )
+                Hover = p => Notify(p.HasValue ? $"三角格 {p.Value} · 第 {SpatialShapeRange.RingOf(p.Value)} 圈" : "")
             };
             workspace.Add(canvas);
             status = new Label("就绪");
@@ -218,6 +223,67 @@ namespace ProjectHero.EditorTools
         private static VisualElement Row(VisualElement parent)
         {
             var row = new VisualElement(); row.AddToClassList("row"); parent.Add(row); return row;
+        }
+
+        private VisualElement MakeRangeToolbar()
+        {
+            var toolbar = new VisualElement();
+            toolbar.AddToClassList("range-toolbar");
+            var fields = new VisualElement();
+            fields.AddToClassList("range-fields");
+            toolbar.Add(fields);
+            var show = new Toggle("显示范围线") { value = showRangeLines, name = "show-range-lines" };
+            show.RegisterValueChangedCallback(e => { showRangeLines = e.newValue; canvas.SetRanges(showRangeLines, rangeX, rangeY); });
+            fields.Add(show);
+            fields.Add(RangeField("距离 X", "range-x", rangeX, value => rangeX = value));
+            fields.Add(RangeField("距离 Y", "range-y", rangeY, value => rangeY = value));
+
+            rangeActions = new VisualElement();
+            rangeActions.AddToClassList("range-actions");
+            toolbar.Add(rangeActions);
+            AddRangeButton("填充 X 以内", "包含第 X 圈。", SpatialShapeRange.Edit.FillInside);
+            AddRangeButton("仅填第 X 圈", "保留其他已选三角形。", SpatialShapeRange.Edit.FillRing);
+            AddRangeButton("填充 X–Y", "包含 X 和 Y 两圈。", SpatialShapeRange.Edit.FillBetween);
+            AddRangeButton("清除 X 以内", "包括第 X 圈。", SpatialShapeRange.Edit.ClearInside);
+            AddRangeButton("清除 X 以外", "保留第 X 圈。", SpatialShapeRange.Edit.ClearOutside);
+            AddRangeButton("清除 X–Y", "包含 X 和 Y 两圈。", SpatialShapeRange.Edit.ClearBetween);
+            return toolbar;
+        }
+
+        private IntegerField RangeField(string label, string name, int initial, Action<int> set)
+        {
+            var field = new IntegerField(label) { value = initial, name = name, isDelayed = true };
+            field.AddToClassList("range-distance");
+            field.RegisterValueChangedCallback(e =>
+            {
+                int value = Mathf.Max(0, e.newValue);
+                field.SetValueWithoutNotify(value);
+                set(value);
+                canvas.SetRanges(showRangeLines, rangeX, rangeY);
+            });
+            return field;
+        }
+
+        private void AddRangeButton(string text, string tooltip, SpatialShapeRange.Edit edit)
+            => rangeActions.Add(new Button(() => EditRange(text, edit)) { text = text, tooltip = tooltip });
+
+        private void EditRange(string label, SpatialShapeRange.Edit edit)
+        {
+            if (!CanEdit()) return;
+            int outer = edit == SpatialShapeRange.Edit.FillBetween ? Mathf.Max(rangeX, rangeY) : rangeX;
+            if ((edit is SpatialShapeRange.Edit.FillInside or SpatialShapeRange.Edit.FillRing or SpatialShapeRange.Edit.FillBetween)
+                && outer > SpatialShapeRange.MaxFillRadius)
+            {
+                Notify($"一次填充的外圈最多为第 {SpatialShapeRange.MaxFillRadius} 圈。");
+                return;
+            }
+            var points = SpatialShapeRange.Apply(Current, rangeX, rangeY, edit);
+            int change = points.Count - Current.Count;
+            if (change == 0) { Notify("当前基准没有需要更改的三角形。"); return; }
+            Record(label);
+            if (direction == 0) even = points; else odd = points;
+            Changed();
+            Notify(change > 0 ? $"已填充 {change} 个三角形" : $"已清除 {-change} 个三角形");
         }
 
         private List<Point> Current => direction == 1 ? odd : even;
@@ -266,6 +332,8 @@ namespace ProjectHero.EditorTools
                 if (direction <= 1) points = new List<Point>(Current);
             }
             canvas.SetShape(points, direction, shapeKind == SpatialShapeKind.UnitVolume);
+            canvas.SetRanges(showRangeLines, rangeX, rangeY);
+            rangeActions.SetEnabled(direction <= 1);
             bool isAttack = shapeKind == SpatialShapeKind.AttackPattern;
             referencePanel.EnableInClassList("hidden", !isAttack);
             var volumePoints = new List<Point>();
