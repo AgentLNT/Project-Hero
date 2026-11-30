@@ -19,6 +19,184 @@ namespace ProjectHero.Authoring.Tests
     {
         private const string BattleUnitAssetFolder = "Assets/Resources/BattleUnits/";
 
+        [Test]
+        public void UnitsWithOneSkillSetResolveTheirOwnVolumeVariant()
+        {
+            var skillSet = AssetDatabase.LoadAssetAtPath<BattleSkillSetProfile>(
+                "Assets/Resources/ActionLibrary/StarterBattleSkillSet.asset");
+            Assert.That(skillSet, Is.Not.Null);
+            var stats = new LegacyUnitStatInputs(10, 10, 10, 10, 0, 0, false);
+            var source = BattleDefinitionBuilder.BuildMainBattleDefinition(new LegacyBattleUnitSource(stats, stats)).Definition;
+            var encounter = source.Encounters.Single();
+            var small = ScriptableObject.CreateInstance<BattleUnitProfile>();
+            var large = ScriptableObject.CreateInstance<BattleUnitProfile>();
+            try
+            {
+                small.DefinitionId = "unit.test.skill_small";
+                large.DefinitionId = "unit.test.skill_large";
+                var profiles = new[] { small, large };
+                var placements = new BattleUnitPlacement[profiles.Length];
+                for (int i = 0; i < profiles.Length; i++)
+                {
+                    var profile = profiles[i];
+                    profile.Kind = UnitKind.Combatant;
+                    profile.Control = UnitControl.AiOnly;
+                    profile.SkillSet = skillSet;
+                    profile.CustomVolume = skillSet.Variants[i].Volume;
+                    placements[i] = new BattleUnitScenePlacement
+                    {
+                        SlotId = i == 0 ? "fighter.small" : "fighter.large", Profile = profile,
+                        Position = new Vector2Int(i == 0 ? -10 : 10, 0), Faction = BattleUnitFaction.Monster,
+                        Controller = BattleUnitController.EnemyAi
+                    }.Read();
+                }
+
+                var built = BattleDefinitionBuilder.WithAuthoredUnits(source, encounter.EncounterId, placements);
+                Assert.That(built.Succeeded, Is.True, string.Join(", ", built.ErrorKeys()));
+                var inputs = new BattleRuntimeInputs(23, 0);
+                var initial = BattleInitializer.BuildInitialState(built.Definition, encounter.EncounterId, inputs);
+                using var simulation = ProductionBattleComposition.Create(built.Definition, encounter.EncounterId, inputs);
+                var ai = simulation.DecisionSnapshotFor(new ControllerId(LegacyIdMigrationManifest.ControllerEnemyAi));
+                var smallActions = ai.ActionSetOf(initial.SlotToUnitId[placements[0].SlotId]);
+                var largeActions = ai.ActionSetOf(initial.SlotToUnitId[placements[1].SlotId]);
+                var smallThrust = new ActionSpecId(LegacyIdMigrationManifest.ActionSpearThrustR1);
+                var largeThrust = new ActionSpecId(LegacyIdMigrationManifest.ActionSpearThrustR2);
+                Assert.That(smallActions, Does.Contain(smallThrust));
+                Assert.That(largeActions, Does.Contain(largeThrust));
+                Assert.That(smallActions.Contains(largeThrust), Is.False);
+                Assert.That(largeActions.Contains(smallThrust), Is.False);
+                var smallRange = ((AttackPayloadSpec)ai.FindAction(smallThrust).Payload).Pattern;
+                var largeRange = ((AttackPayloadSpec)ai.FindAction(largeThrust).Payload).Pattern;
+                Assert.That(smallRange.Directions[0].Triangles, Is.Not.EqualTo(largeRange.Directions[0].Triangles));
+                var reordered = BattleDefinitionBuilder.WithAuthoredUnits(source, encounter.EncounterId, placements.Reverse().ToArray());
+                Assert.That(reordered.Definition?.BattleDefinitionHashValue, Is.EqualTo(built.Definition.BattleDefinitionHashValue));
+
+                small.CustomVolume = AssetDatabase.LoadAssetAtPath<ProjectHero.Core.Grid.UnitVolume>(
+                    "Assets/Resources/Unit Volume/SingleTriangle.asset");
+                Assert.That(small.CustomVolume, Is.Not.Null);
+                var unsupported = new BattleUnitScenePlacement { SlotId = "fighter.unsupported", Profile = small }.Read();
+                var rejected = BattleDefinitionBuilder.WithAuthoredUnits(source, encounter.EncounterId, new[] { unsupported });
+                Assert.That(rejected.ErrorCodes(), Does.Contain("SKILL_SET_VOLUME_VARIANT_MISSING"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(small);
+                Object.DestroyImmediate(large);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Radius3FighterResolvesFiveAttacksOutsideItsFootprintWithRadius2CombatValues(bool scalar)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<BattleUnitProfile>(BattleUnitAssetFolder + "Radius3Fighter.asset");
+            Assert.That(profile, Is.Not.Null);
+            var stats = new LegacyUnitStatInputs(10, 10, 10, 10, 0, 0, false);
+            var source = new LegacyBattleUnitSource(stats, stats);
+            var walls = System.Array.Empty<GridPoint>();
+            const BattleDefinitionBuilder.MainBattleTempo tempo = BattleDefinitionBuilder.MainBattleTempo.Action20Move30;
+            var baseline = scalar ? BattleDefinitionBuilder.BuildScalarImpactBattleDefinition(source, walls, tempo, new ScalarImpactRules())
+                : BattleDefinitionBuilder.BuildThresholdAdrenalineBattleDefinition(source, true, walls, true, tempo);
+            Assert.That(baseline.Succeeded, Is.True, string.Join(", ", baseline.ErrorKeys()));
+            var encounter = baseline.Definition.Encounters.Single();
+            var placement = new BattleUnitScenePlacement { SlotId = "fighter.radius3", Profile = profile,
+                Position = new Vector2Int(-8, 0), Faction = BattleUnitFaction.Monster, Controller = BattleUnitController.EnemyAi }.Read();
+            var built = BattleDefinitionBuilder.WithAuthoredUnits(baseline.Definition, encounter.EncounterId, new[] { placement });
+            Assert.That(built.Succeeded, Is.True, string.Join(", ", built.ErrorKeys()));
+
+            var definition = built.Definition;
+            var unit = definition.FindUnit(placement.Unit.UnitDefinitionId);
+            var footprint = definition.FindVolume(unit.VolumeSpecId);
+            var set = definition.FindActionSet(unit.ActionSetId);
+            var expected = new[] { ("quick_slash", 5), ("heavy_smash", 6), ("wide_cleave", 5), ("spear_thrust", 8), ("whirlwind", 5) };
+            var attacks = set.ActionSpecIds.Select(definition.FindAction).Where(spec => spec.Type == ActionType.Attack)
+                .ToDictionary(spec => spec.ActionSpecId.Value.Split('.')[1]);
+            Assert.That(unit.VolumeSpecId.Value, Is.EqualTo("unit_volume.hex.radius_3"));
+            Assert.That(footprint.Directions.All(facing => facing.Triangles.Count == 54), Is.True);
+            Assert.That(attacks.Count, Is.EqualTo(expected.Length));
+            foreach (var (name, outerRing) in expected)
+            {
+                var radius3 = attacks[name];
+                var radius2 = definition.FindAction(new ActionSpecId($"action.{name}.radius_2"));
+                var attack = (AttackPayloadSpec)radius3.Payload;
+                var prior = (AttackPayloadSpec)radius2.Payload;
+                Assert.That(radius3.Timing, Is.EqualTo(radius2.Timing), name);
+                Assert.That(attack.DamageComponents, Is.EqualTo(prior.DamageComponents), name);
+                Assert.That(attack.ScalarImpactUnits, Is.EqualTo(prior.ScalarImpactUnits), name);
+                Assert.That(attack.ControlEffects, Is.EqualTo(prior.ControlEffects), name);
+                for (int direction = 0; direction < GridDirectionInfo.DirectionCount; direction++)
+                {
+                    var triangles = attack.Pattern.Directions[direction].Triangles;
+                    Assert.That(triangles.Intersect(footprint.Directions[direction].Triangles), Is.Empty, name);
+                    long Ring(TrianglePoint cell) => SpatialShapeRange.RingOf(new ProjectHero.Core.Grid.TrianglePoint(cell.X, cell.Y, cell.T));
+                    Assert.That(triangles.Min(Ring), Is.EqualTo(4), name);
+                    Assert.That(triangles.Max(Ring), Is.EqualTo(outerRing), name);
+                    if (name == "whirlwind") Assert.That(triangles.Count, Is.EqualTo(96));
+                }
+            }
+        }
+
+        [Test]
+        public void NewSkillUsesAnExplicitRangeAdaptedToItsVolume()
+        {
+            var volume = AssetDatabase.LoadAssetAtPath<ProjectHero.Core.Grid.UnitVolume>("Assets/Resources/Unit Volume/SingleTriangle.asset");
+            var otherVolume = AssetDatabase.LoadAssetAtPath<ProjectHero.Core.Grid.UnitVolume>("Assets/Resources/Unit Volume/Radius_2.asset");
+            var pattern = Object.Instantiate(AssetDatabase.LoadAssetAtPath<ProjectHero.Core.Combat.AttackPattern>(
+                "Assets/Resources/GeneratedActions/Pattern_Thrust_R1_0.asset"));
+            var skillSet = ScriptableObject.CreateInstance<BattleSkillSetProfile>();
+            var library = ScriptableObject.CreateInstance<ProjectHero.Core.Actions.ActionLibrarySO>();
+            var fighter = ScriptableObject.CreateInstance<BattleUnitProfile>();
+            try
+            {
+                const string slot = "fighter.new_attack";
+                library.Actions.Add(new ProjectHero.Core.Actions.ActionLibrarySO.ActionEntry
+                {
+                    ID = "short_thrust", Impact = 15, ControlEffects = AttackControlEffects.Interrupt,
+                    Data = new ProjectHero.Core.Actions.Action("Short Thrust", ProjectHero.Core.Actions.ActionType.Attack,
+                        0.4f, 10f, ProjectHero.Core.Physics.ImpactType.Pierce, 0f, pattern: pattern)
+                });
+                skillSet.ConfigurationId = "new_skills";
+                skillSet.Variants = new[] { new BattleSkillSetProfile.VolumeVariant { Volume = volume, Actions = library } };
+                fighter.DefinitionId = "unit.test.new_attack";
+                fighter.Kind = UnitKind.Combatant;
+                fighter.Control = UnitControl.AiOnly;
+                fighter.CustomVolume = volume;
+                fighter.SkillSet = skillSet;
+                var placement = new BattleUnitScenePlacement { SlotId = slot, Profile = fighter, Position = new Vector2Int(-10, 0),
+                    Faction = BattleUnitFaction.Monster, Controller = BattleUnitController.EnemyAi };
+                var stats = new LegacyUnitStatInputs(10, 10, 10, 10, 0, 0, false);
+                var source = BattleDefinitionBuilder.BuildScalarImpactBattleDefinition(new LegacyBattleUnitSource(stats, stats),
+                    System.Array.Empty<GridPoint>(), BattleDefinitionBuilder.MainBattleTempo.Action20Move30, new ScalarImpactRules()).Definition;
+                var encounter = source.Encounters.Single();
+
+                pattern.AuthoringVolume = otherVolume;
+                var rejected = BattleDefinitionBuilder.WithAuthoredUnits(source, encounter.EncounterId, new[] { placement.Read() });
+                Assert.That(rejected.ErrorCodes(), Does.Contain("SKILL_SET_ATTACK_VOLUME_MISMATCH"));
+                pattern.AuthoringVolume = volume;
+                var loaded = BattleDefinitionBuilder.WithAuthoredUnits(source, encounter.EncounterId, new[] { placement.Read() });
+                Assert.That(loaded.Succeeded, Is.True, string.Join(", ", loaded.ErrorKeys()));
+                var inputs = new BattleRuntimeInputs(23, 0);
+                var initial = BattleInitializer.BuildInitialState(loaded.Definition, encounter.EncounterId, inputs);
+                using var simulation = ProductionBattleComposition.Create(loaded.Definition, encounter.EncounterId, inputs);
+                var ai = simulation.DecisionSnapshotFor(new ControllerId(LegacyIdMigrationManifest.ControllerEnemyAi));
+                var unit = initial.SlotToUnitId[new EncounterSlotId(slot)];
+                var action = ai.ActionSetOf(unit).Select(ai.FindAction).Single(spec => spec.Type == ActionType.Attack);
+                var attack = (AttackPayloadSpec)action.Payload;
+                var converted = LegacyGridDefinitionConverter.ConvertPattern(attack.Pattern.AttackPatternId.Value, pattern);
+                Assert.That(attack.Pattern.Directions[0].Triangles, Is.EqualTo(converted.Directions[0].Triangles));
+                Assert.That(attack.ScalarImpactUnits, Is.EqualTo(MomentumQuantizer.QuantizeLegacyMomentumUnits(15)));
+                Assert.That(attack.ControlEffects, Is.EqualTo(AttackControlEffects.Interrupt));
+                Assert.That(loaded.Definition.AttackPatterns, Does.Contain(attack.Pattern));
+            }
+            finally
+            {
+                Object.DestroyImmediate(pattern);
+                Object.DestroyImmediate(skillSet);
+                Object.DestroyImmediate(library);
+                Object.DestroyImmediate(fighter);
+            }
+        }
+
         [TestCase("SingleTriangle", 1)]
         [TestCase("WallStrip", 2)]
         public void SharedVolumesCanBindToEitherKindOfUnit(string triangleAssetName, int triangleCount)

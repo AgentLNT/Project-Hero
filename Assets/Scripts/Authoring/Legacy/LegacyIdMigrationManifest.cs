@@ -203,7 +203,7 @@ namespace ProjectHero.Authoring.Legacy
             new PatternIdMigration(PatternWhirlwindR2Guid, "Pattern_Whirlwind_R2_0", "pattern.whirlwind.radius_2")
         };
 
-        /// <summary>UnitVolume 迁移表（只有 R1/R2 被主战斗消费；R3 保留但未消费）。</summary>
+        /// <summary>UnitVolume 迁移表。历史槽位使用 R1/R2，Battle Unit 也可直接选择 R3。</summary>
         public static IReadOnlyList<VolumeIdMigration> Volumes { get; } = new List<VolumeIdMigration>
         {
             new VolumeIdMigration(VolumeRadius1Guid, "Radius_1", "unit_volume.hex.radius_1"),
@@ -256,8 +256,7 @@ namespace ProjectHero.Authoring.Legacy
 
         /// <summary>
         /// 迁移清单中被正式消费的资产 GUID 集合（14 个：2 库 + 10 Pattern + 2 Volume）。
-        /// 未列入的资产（ForRadius3 空库、Radius_3）仍在清单中保留最终 ID，
-        /// 但不被任何 Encounter 引用。
+        /// ForRadius3 和 Radius_3 由 Battle Unit 通过技能集选用，未计入历史消耗列表。
         /// </summary>
         public static IReadOnlyList<string> ConsumedAssetGuids { get; } = new List<string>
         {

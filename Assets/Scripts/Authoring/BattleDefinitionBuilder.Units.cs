@@ -17,10 +17,15 @@ namespace ProjectHero.Authoring
         private static readonly FactionId EnvironmentFaction = new("environment");
 
         public static BattleDefinitionBuildResult WithAuthoredUnits(BattleDefinition source,
-            EncounterDefinitionId encounterId, IReadOnlyList<BattleUnitPlacement> placements)
+            EncounterDefinitionId encounterId, IReadOnlyList<BattleUnitPlacement> placements, bool replaceRoster = false)
         {
             if (placements == null || placements.Count == 0)
-                return BattleDefinitionBuildResult.Success(source, null);
+            {
+                if (!replaceRoster) return BattleDefinitionBuildResult.Success(source, null);
+                var missing = new DefinitionErrorCollector();
+                missing.Add(DefinitionCodes.ENCOUNTER_EMPTY, "authored roster", encounterId.Value);
+                return BattleDefinitionBuildResult.Failed(missing, null);
+            }
 
             var errors = new DefinitionErrorCollector();
             var encounter = source.FindEncounter(encounterId);
@@ -30,15 +35,33 @@ namespace ProjectHero.Authoring
                 return BattleDefinitionBuildResult.Failed(errors, null);
             }
 
+            var displacedUnits = new HashSet<UnitDefinitionId>();
+            if (replaceRoster)
+            {
+                displacedUnits.UnionWith(encounter.Slots.Select(slot => slot.DefinitionId));
+                foreach (var other in source.Encounters)
+                {
+                    if (other.EncounterId != encounterId) displacedUnits.ExceptWith(other.Slots.Select(slot => slot.DefinitionId));
+                    if (other.DynamicSpawns != null) displacedUnits.ExceptWith(other.DynamicSpawns.Select(spawn => spawn.DefinitionId));
+                }
+            }
             var units = new SortedDictionary<string, UnitDefinition>(StringComparer.Ordinal);
             foreach (var unit in source.Units)
+            {
+                if (displacedUnits.Contains(unit.UnitDefinitionId)) continue;
                 units.Add(unit.UnitDefinitionId.Value, unit.ScalarControlResistanceUnits.HasValue || unit.CombatAttributes != null
                     ? unit : unit with { ScalarControlResistanceUnits = MomentumQuantizer.QuantizeControlResistanceUnits(unit.Mass, unit.MomentumSpeed) });
-            var slots = new List<EncounterUnitSlot>(encounter.Slots);
-            var controllers = (encounter.Controllers ?? Array.Empty<ControllerBinding>()).ToDictionary(binding => binding.ControllerId);
+            }
+            var slots = replaceRoster ? new List<EncounterUnitSlot>() : new List<EncounterUnitSlot>(encounter.Slots);
+            var controllers = (encounter.Controllers ?? Array.Empty<ControllerBinding>()).ToDictionary(binding => binding.ControllerId,
+                binding => replaceRoster ? binding with { ControlledSlots = Array.Empty<EncounterSlotId>() } : binding);
             var addedSlots = new HashSet<EncounterSlotId>();
             var volumes = new SortedDictionary<string, VolumeSpec>(StringComparer.Ordinal);
             foreach (var volume in source.Volumes) volumes.Add(volume.VolumeSpecId.Value, volume);
+            var skillProfiles = new Dictionary<string, BattleSkillSetProfile>(StringComparer.Ordinal);
+            var skillSets = new SortedDictionary<string, ActionSetDefinition>(StringComparer.Ordinal);
+            var skillActions = new SortedDictionary<string, ActionSpec>(StringComparer.Ordinal);
+            var skillPatterns = new SortedDictionary<string, AttackPatternSpec>(StringComparer.Ordinal);
             bool triangleOccupancy = encounter.UseTriangleOccupancy;
             bool hasObjects = false;
 
@@ -58,11 +81,6 @@ namespace ProjectHero.Authoring
                     errors.Add(unitError, unit.UnitDefinitionId.Value, placement.SlotId.Value);
                     continue;
                 }
-                if (units.TryGetValue(unit.UnitDefinitionId.Value, out var prior) && prior != unit)
-                    errors.Add("UNIT_PROFILE_ID_DUPLICATE", unit.UnitDefinitionId.Value, placement.SlotId.Value);
-                else
-                    units[unit.UnitDefinitionId.Value] = unit;
-
                 if (placement.Volume is { } volume)
                 {
                     string volumeId = volume.VolumeSpecId.Value;
@@ -74,6 +92,18 @@ namespace ProjectHero.Authoring
                         errors.Add("UNIT_PROFILE_VOLUME_ID_DUPLICATE", volumeId, placement.SlotId.Value);
                     else volumes[volumeId] = volume;
                 }
+                if (placement.SkillSet != null)
+                {
+                    var skillSetId = BuildAuthoredSkillSet(source, placement, volumes, skillProfiles,
+                        skillSets, skillActions, skillPatterns, errors);
+                    if (!DefinitionIdValidation.IsValidFormat(skillSetId.Value)) continue;
+                    unit = unit with { ActionSetId = skillSetId };
+                }
+                if (units.TryGetValue(unit.UnitDefinitionId.Value, out var prior) && prior != unit)
+                    errors.Add("UNIT_PROFILE_ID_DUPLICATE", unit.UnitDefinitionId.Value, placement.SlotId.Value);
+                else
+                    units[unit.UnitDefinitionId.Value] = unit;
+
                 hasObjects |= !unit.Traits.IsCombatant;
                 var faction = unit.Traits.IsCombatant ? placement.FactionId : EnvironmentFaction;
                 slots.Add(new EncounterUnitSlot(placement.SlotId, unit.UnitDefinitionId, faction, placement.Position, placement.Facing));
@@ -110,12 +140,14 @@ namespace ProjectHero.Authoring
             encounter = encounter with
             {
                 Slots = BattleDefinitionAssembler.CanonicalizeSlots(slots).AsReadOnly(),
-                Controllers = BattleDefinitionAssembler.CanonicalizeControllers(controllers.Values).AsReadOnly(),
+                Controllers = BattleDefinitionAssembler.CanonicalizeControllers(controllers.Values
+                    .Where(binding => !replaceRoster || binding.ControlledSlots is { Count: > 0 })).AsReadOnly(),
                 UseTriangleOccupancy = triangleOccupancy
             };
             BattleDefinitionValidator.ValidateFactionModel(factions.Factions, factions.Relations, errors);
-            BattleDefinitionValidator.ValidateUnits(units,
-                source.ActionSets.ToDictionary(set => set.ActionSetId.Value, StringComparer.Ordinal), errors, volumes);
+            var actionSets = source.ActionSets.ToDictionary(set => set.ActionSetId.Value, StringComparer.Ordinal);
+            foreach (var pair in skillSets) actionSets.Add(pair.Key, pair.Value);
+            BattleDefinitionValidator.ValidateUnits(units, actionSets, errors, volumes);
             BattleDefinitionValidator.ValidateEncounter(encounter, factions, errors);
             if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
 
@@ -135,20 +167,37 @@ namespace ProjectHero.Authoring
 
             var actions = BuildAuthoredUnitActions(source, hasObjects, errors);
             if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
+            var orderedActionSets = source.ActionSets;
+            var orderedPatterns = source.AttackPatterns;
+            if (skillSets.Count > 0)
+            {
+                IEnumerable<ActionSpec> additions = hasObjects ? skillActions.Values.Select(AddEnvironmentAttackTarget) : skillActions.Values;
+                var actionCatalog = actions.Concat(additions)
+                    .ToDictionary(action => action.ActionSpecId.Value, StringComparer.Ordinal);
+                BattleDefinitionValidator.ValidateActionSets(actionSets, actionCatalog, errors);
+                if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
+                actions = Array.AsReadOnly(actionCatalog.Values.OrderBy(action => action.ActionSpecId.Value, StringComparer.Ordinal).ToArray());
+                orderedActionSets = Array.AsReadOnly(actionSets.Values.OrderBy(set => set.ActionSetId.Value, StringComparer.Ordinal).ToArray());
+                orderedPatterns = Array.AsReadOnly(source.AttackPatterns.Concat(skillPatterns.Values)
+                    .OrderBy(pattern => pattern.AttackPatternId.Value, StringComparer.Ordinal).ToArray());
+            }
             var orderedUnits = ToUnitList(units).AsReadOnly();
             var orderedVolumes = ToValueList(volumes).AsReadOnly();
             var encounters = Array.AsReadOnly(source.Encounters.Select(value => value.EncounterId == encounterId ? encounter : value).ToArray());
             var definition = source with
             {
                 Units = orderedUnits, Actions = actions, Encounters = encounters, FactionModel = factions, Volumes = orderedVolumes,
+                ActionSets = orderedActionSets, AttackPatterns = orderedPatterns,
                 PriorReplayDefinition = source,
                 BattleDefinitionHashValue = BattleDefinitionHash.Compute(source.RulesVersion, source.TicksPerSecond,
                     LegacyIdMigrationManifest.LibraryVolumes.Count, source.Rules, source.ConcurrentAction, source.ReactionRules,
                     source.AdrenalineRules, factions, source.DamageChannels, source.ImpactProfiles, orderedUnits,
-                    actions, source.AttackPatterns, orderedVolumes, source.MovementPatterns, source.ActionSets,
+                    actions, orderedPatterns, orderedVolumes, source.MovementPatterns, orderedActionSets,
                     source.StatusEffects, encounters, source.DefaultDynamicSpawnPolicy)
             };
             return BattleDefinitionBuildResult.Success(definition, null);
+            AddIfError(errors, DynamicUnitSpawnDefinition.ValidateAll(definition, encounter), encounterId.Value);
+            if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
         }
 
         private static bool SameVolume(VolumeSpec first, VolumeSpec second)
@@ -157,6 +206,10 @@ namespace ProjectHero.Authoring
                 if (!first.Directions[i].Triangles.SequenceEqual(second.Directions[i].Triangles)) return false;
             return true;
         }
+
+        private static ActionSpec AddEnvironmentAttackTarget(ActionSpec action) => action.Payload is AttackPayloadSpec attack
+            ? action with { Payload = attack with { AllowedTargetRelations = attack.AllowedTargetRelations | TargetRelationMask.Environment } }
+            : action;
 
         private static IReadOnlyList<ActionSpec> BuildAuthoredUnitActions(BattleDefinition source,
             bool hasObjects, DefinitionErrorCollector errors)

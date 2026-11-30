@@ -50,7 +50,8 @@ namespace ProjectHero.Tests.PlayMode
                 d.ActionSets, d.StatusEffects, d.Encounters, d.DefaultDynamicSpawnPolicy) };
             var source = NewGameObject("Task11DynamicSceneSource").AddComponent<Task11SceneScenarioSource>();
             source.Seed = new BattleSimulationSeed(d, original.EncounterId, original.RuntimeInputs,
-                "Explicit dynamic creation Encounter fixture; original production unit definitions, geometry and composition");
+                "Explicit dynamic creation Encounter fixture; original production unit definitions, geometry and composition",
+                sceneUnitViews: original.SceneUnitViews);
             slotField.SetValue(Bootstrap, source);
             Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
             long oldAdvance = LegacyTimelineAdvanceTimeCalls();

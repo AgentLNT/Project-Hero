@@ -22,9 +22,21 @@ namespace ProjectHero.Authoring.Legacy
         public static LegacyAssetSet LoadAllFromResources()
         {
             return new LegacyAssetSet(
-                OrderByGuid(Resources.LoadAll<ActionLibrarySO>(LegacyAssetIdentity.ActionLibraryFolder)),
-                OrderByGuid(Resources.LoadAll<AttackPattern>(LegacyAssetIdentity.GeneratedActionsFolder)),
+                OrderByGuid(LoadRegisteredLibraries()),
+                OrderByGuid(LoadRegisteredPatterns()),
                 OrderByGuid(LoadRegisteredVolumes()));
+        }
+
+        private static IEnumerable<ActionLibrarySO> LoadRegisteredLibraries()
+        {
+            foreach (string name in new[] { "ForRadius1", "ForRadius2", "ForRadius3" })
+                yield return Resources.Load<ActionLibrarySO>(LegacyAssetIdentity.ActionLibraryFolder + "/" + name);
+        }
+
+        private static IEnumerable<AttackPattern> LoadRegisteredPatterns()
+        {
+            foreach (var pattern in LegacyIdMigrationManifest.Patterns)
+                yield return Resources.Load<AttackPattern>(LegacyAssetIdentity.GeneratedActionsFolder + "/" + pattern.AssetName);
         }
 
         private static IEnumerable<UnitVolume> LoadRegisteredVolumes()

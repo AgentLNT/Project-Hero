@@ -173,7 +173,8 @@ namespace ProjectHero.Tests.PlayMode
                 d.AttackPatterns, d.Volumes, d.MovementPatterns, d.ActionSets, d.StatusEffects, encounters, d.DefaultDynamicSpawnPolicy);
             var definition = d with { Encounters = encounters, BattleDefinitionHashValue = hash };
             var source = NewGameObject("FormalHybridTestSource").AddComponent<Task11SceneScenarioSource>();
-            source.Seed = new BattleSimulationSeed(definition, original.EncounterId, original.RuntimeInputs, "formal hybrid scene test");
+            source.Seed = new BattleSimulationSeed(definition, original.EncounterId, original.RuntimeInputs,
+                "formal hybrid scene test", sceneUnitViews: original.SceneUnitViews);
             field.SetValue(Bootstrap, source);
             // A fully autonomous clock test has no Player entry to bind to the scene's player HUD.
             // Player presentation remains covered by the other real-scene cases in this fixture.

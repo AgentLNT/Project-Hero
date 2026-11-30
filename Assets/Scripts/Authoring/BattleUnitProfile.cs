@@ -16,9 +16,12 @@ namespace ProjectHero.Authoring
         public UnitControl Control = UnitControl.Passive;
         [Tooltip("从共享单位体积中选择形状。")]
         public ProjectHero.Core.Grid.UnitVolume CustomVolume;
+        [Tooltip("按此单位的体积选择技能集中的动作库。")]
+        public BattleSkillSetProfile SkillSet;
         [Tooltip("场景中的视觉模型。")]
         public GameObject VisualPrefab;
         public string VolumeId = "unit_volume.hex.radius_1";
+        [Tooltip("未配置技能集时使用的旧动作集 ID。")]
         public string ActionSetId = LegacyIdMigrationManifest.ActionSetRadius1;
         [Min(0.01f)] public float HitPoints = 5000f;
         [Min(0.01f)] public float ImpactResistance = 5000f;
@@ -31,10 +34,10 @@ namespace ProjectHero.Authoring
         public UnitDefinition BuildDefinition()
         {
             string volumeId = CustomVolume == null ? VolumeId
-                : RegisteredVolume?.FinalVolumeSpecId ?? CustomVolume.ConfigurationId;
+                : BattleSkillSetProfile.ResolveVolumeId(CustomVolume);
             return new UnitDefinition(new UnitDefinitionId(DefinitionId), 1f, 1f, ActionSpeed, MoveSpeed,
                 null, HitPoints,
-                Control == UnitControl.Passive ? default : new ActionSetId(ActionSetId),
+                Control == UnitControl.Passive || SkillSet != null ? default : new ActionSetId(ActionSetId),
                 new VolumeSpecId(volumeId))
             {
                 Traits = new UnitTraits(Kind, Control),
@@ -49,7 +52,8 @@ namespace ProjectHero.Authoring
     public sealed class BattleUnitPlacement
     {
         public BattleUnitPlacement(EncounterSlotId slotId, UnitDefinition unit, GridPoint position,
-            GridDirection facing, FactionId factionId = default, ControllerId controllerId = default, VolumeSpec volume = null)
+            GridDirection facing, FactionId factionId = default, ControllerId controllerId = default, VolumeSpec volume = null,
+            BattleSkillSetProfile skillSet = null)
         {
             SlotId = slotId;
             Unit = unit;
@@ -58,6 +62,7 @@ namespace ProjectHero.Authoring
             FactionId = factionId;
             ControllerId = controllerId;
             Volume = volume;
+            SkillSet = skillSet;
         }
 
         public EncounterSlotId SlotId { get; }
@@ -67,13 +72,14 @@ namespace ProjectHero.Authoring
         public FactionId FactionId { get; }
         public ControllerId ControllerId { get; }
         public VolumeSpec Volume { get; }
+        public BattleSkillSetProfile SkillSet { get; }
     }
 
     public enum BattleUnitController { None, Player, EnemyAi }
     public enum BattleUnitFaction { Hero, Monster }
 
     [Serializable]
-    public sealed class BattleUnitScenePlacement
+    public class BattleUnitScenePlacement
     {
         public string SlotId;
         public BattleUnitProfile Profile;
@@ -91,6 +97,6 @@ namespace ProjectHero.Authoring
                     BattleUnitController.Player => new ControllerId(LegacyIdMigrationManifest.ControllerPlayer),
                     BattleUnitController.EnemyAi => new ControllerId(LegacyIdMigrationManifest.ControllerEnemyAi),
                     _ => default
-                }, Profile == null ? null : Profile.BuildCustomVolume());
+                }, Profile == null ? null : Profile.BuildCustomVolume(), Profile == null ? null : Profile.SkillSet);
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using ProjectHero.UnityView;
 using UnityEngine;
 
 namespace ProjectHero.Core.Compatibility.Runtime
@@ -69,7 +70,8 @@ namespace ProjectHero.Core.Compatibility.Runtime
             Logic.Ids.EncounterDefinitionId encounterId,
             Logic.Initialization.BattleRuntimeInputs runtimeInputs,
             string inputSummary,
-            IDictionary<Logic.Ids.UnitDefinitionId, GameObject> unitVisuals = null)
+            IDictionary<Logic.Ids.UnitDefinitionId, GameObject> unitVisuals = null,
+            IReadOnlyDictionary<Logic.Ids.EncounterSlotId, CombatUnitView> sceneUnitViews = null)
         {
             Definition = definition;
             EncounterId = encounterId;
@@ -78,6 +80,9 @@ namespace ProjectHero.Core.Compatibility.Runtime
             UnitVisuals = new ReadOnlyDictionary<Logic.Ids.UnitDefinitionId, GameObject>(
                 unitVisuals == null ? new Dictionary<Logic.Ids.UnitDefinitionId, GameObject>()
                     : new Dictionary<Logic.Ids.UnitDefinitionId, GameObject>(unitVisuals));
+            SceneUnitViews = new ReadOnlyDictionary<Logic.Ids.EncounterSlotId, CombatUnitView>(
+                sceneUnitViews == null ? new Dictionary<Logic.Ids.EncounterSlotId, CombatUnitView>()
+                    : new Dictionary<Logic.Ids.EncounterSlotId, CombatUnitView>(sceneUnitViews));
         }
 
         public Logic.Definitions.BattleDefinition Definition { get; }
@@ -88,6 +93,7 @@ namespace ProjectHero.Core.Compatibility.Runtime
 
         public string InputSummary { get; }
         public IReadOnlyDictionary<Logic.Ids.UnitDefinitionId, GameObject> UnitVisuals { get; }
+        public IReadOnlyDictionary<Logic.Ids.EncounterSlotId, CombatUnitView> SceneUnitViews { get; }
 
         public string BattleDefinitionHash => Definition != null ? Definition.BattleDefinitionHashValue : string.Empty;
 

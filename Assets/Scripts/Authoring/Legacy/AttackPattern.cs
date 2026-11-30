@@ -11,7 +11,7 @@ namespace ProjectHero.Core.Combat
         [Tooltip("范围编辑器的配置交换 ID；战斗定义的绑定仍由装配配置决定。")]
         public string ConfigurationId;
 
-        [Tooltip("制作此技能范围时对照的单位体积；用于编辑器预览。")]
+        [Tooltip("制作此技能范围时对照的单位体积。技能集装配时会核对该体积。")]
         public UnitVolume AuthoringVolume;
 
         [Header("Pattern Definition")]

@@ -56,7 +56,8 @@ namespace ProjectHero.Tests.PlayMode
                 d.AdrenalineRules, d.FactionModel, d.DamageChannels, d.ImpactProfiles, units, actions, patterns,
                 d.Volumes, d.MovementPatterns, sets, d.StatusEffects, d.Encounters, d.DefaultDynamicSpawnPolicy, hash);
             return new BattleSimulationSeed(d, original.EncounterId, original.RuntimeInputs,
-                "Explicit scene fixture: minimum momentum, configured timing, real damage accrual, 180 Tick / hero; aiReactionOnly=" + aiReactionOnly);
+                "Explicit scene fixture: minimum momentum, configured timing, real damage accrual, 180 Tick / hero; aiReactionOnly=" + aiReactionOnly,
+                sceneUnitViews: original.SceneUnitViews);
         }
     }
 }

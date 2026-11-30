@@ -12,7 +12,9 @@ namespace ProjectHero.UnityView
 {
     public sealed class BattleViewRegistry : MonoBehaviour, IBattleViewConsumer, IBattleViewLifetimeConsumer
     {
-        [SerializeField] private CombatUnitView[] _views = Array.Empty<CombatUnitView>();
+        // Serialized for the legacy comparison scene. Authored rosters supply views through the seed.
+        [SerializeField, HideInInspector]
+        private CombatUnitView[] _views = Array.Empty<CombatUnitView>();
         private readonly Dictionary<long, CombatUnitView> _byUnit = new Dictionary<long, CombatUnitView>();
         private readonly List<CombatUnitView> _createdViews = new List<CombatUnitView>();
         private GridView _grid;
@@ -24,11 +26,10 @@ namespace ProjectHero.UnityView
         { foreach (var view in _byUnit.Values) if (view != null) view.SetPresentationPaused(paused); }
         public void ReleaseVisuals()
         {
-            foreach (var view in _views) if (view != null) view.Unbind();
+            foreach (var view in _byUnit.Values) if (view != null) view.Unbind();
             foreach (var view in _createdViews)
                 if (view != null)
                 {
-                    view.Unbind();
                     view.gameObject.SetActive(false);
                     Destroy(view.gameObject);
                 }
@@ -47,33 +48,45 @@ namespace ProjectHero.UnityView
             _grid = grid;
             _seed = seed;
             var pending = new Dictionary<long, CombatUnitView>();
+            var registeredViews = new HashSet<CombatUnitView>();
+            if (seed != null)
+                foreach (var entry in seed.SceneUnitViews)
+                    RegisterSceneView(entry.Key, entry.Value);
             foreach (var view in _views)
-            {
-                if (view == null || string.IsNullOrEmpty(view.EncounterSlotId)
-                    || !mapping.SlotToUnitId.TryGetValue(new EncounterSlotId(view.EncounterSlotId), out var unit))
-                    throw new LogicDefinitionException("VIEW_SLOT_MISSING", view?.EncounterSlotId ?? "<null>");
-                if (pending.ContainsKey(unit.Value)) throw new LogicDefinitionException("VIEW_SLOT_DUPLICATE", view.EncounterSlotId);
-                pending.Add(unit.Value, view);
-            }
-            var slotsByUnit = new Dictionary<long, string>();
-            foreach (var slot in mapping.SlotToUnitId) slotsByUnit.Add(slot.Value.Value, slot.Key.Value);
+                RegisterSceneView(new EncounterSlotId(view == null ? null : view.EncounterSlotId), view);
+            var slotsByUnit = new Dictionary<long, EncounterSlotId>();
+            foreach (var slot in mapping.SlotToUnitId) slotsByUnit.Add(slot.Value.Value, slot.Key);
             foreach (var unit in snapshot.Units)
             {
                 if (pending.ContainsKey(unit.UnitId)) continue;
                 if (TryGetVisualPrefab(unit, out var prefab))
-                    pending.Add(unit.UnitId, CreatePrefabView(unit, slotsByUnit[unit.UnitId], prefab));
+                    pending.Add(unit.UnitId, CreatePrefabView(unit, prefab));
                 else if (unit.Traits.IsCombatant)
                     throw new LogicDefinitionException("VIEW_SLOT_SET_INCOMPLETE", unit.DefinitionId);
             }
+            _byUnit.Clear();
+            foreach (var item in pending) _byUnit.Add(item.Key, item.Value);
             foreach (var unit in snapshot.Units)
                 if (pending.TryGetValue(unit.UnitId, out var view))
                 {
-                    view.Bind(mapping, unit);
+                    var slot = slotsByUnit[unit.UnitId];
+                    if (!mapping.SlotToFaction.TryGetValue(slot, out var faction))
+                        throw new LogicDefinitionException("VIEW_SLOT_BINDING_INVALID", slot.Value);
+                    view.Bind(new UnitId(unit.UnitId), faction, unit);
                     if (_createdViews.Contains(view)) view.ApplySnapshot(unit);
                 }
-            _byUnit.Clear();
-            foreach (var item in pending) _byUnit.Add(item.Key, item.Value);
             Feedback.Reset();
+
+            void RegisterSceneView(EncounterSlotId slot, CombatUnitView view)
+            {
+                if (view == null || !mapping.SlotToUnitId.TryGetValue(slot, out var unit))
+                    throw new LogicDefinitionException("VIEW_SLOT_MISSING", slot.Value ?? "<null>");
+                if (pending.ContainsKey(unit.Value))
+                    throw new LogicDefinitionException("VIEW_SLOT_DUPLICATE", slot.Value);
+                if (!registeredViews.Add(view))
+                    throw new LogicDefinitionException("VIEW_SCENE_REFERENCE_DUPLICATE", slot.Value + "|" + view.name);
+                pending.Add(unit.Value, view);
+            }
         }
 
         public void Consume(EventBatch events, LogicSnapshot snapshot)
@@ -101,7 +114,7 @@ namespace ProjectHero.UnityView
                 throw new LogicDefinitionException("VIEW_CREATED_FACT_MISMATCH", created.SpawnId);
             if (TryGetVisualPrefab(unit, out var prefab))
             {
-                var createdView = CreatePrefabView(unit, string.Empty, prefab);
+                var createdView = CreatePrefabView(unit, prefab);
                 createdView.BindCreated(unit);
                 _byUnit.Add(unit.UnitId, createdView);
                 return;
@@ -126,13 +139,13 @@ namespace ProjectHero.UnityView
                 && _seed.UnitVisuals.TryGetValue(new UnitDefinitionId(unit.DefinitionId), out prefab) && prefab != null;
         }
 
-        private CombatUnitView CreatePrefabView(UnitSnapshot unit, string slot, GameObject prefab)
+        private CombatUnitView CreatePrefabView(UnitSnapshot unit, GameObject prefab)
         {
             var root = new GameObject("UnitView-" + unit.UnitId);
             root.transform.SetParent(_grid.transform, false);
             var view = root.AddComponent<CombatUnitView>();
             _createdViews.Add(view);
-            view.Configure(slot, _grid);
+            view.Configure(string.Empty, _grid);
             var body = Instantiate(prefab, root.transform, false);
             view.ConfigureBody(body.transform, body.GetComponentInChildren<Animator>());
             if (body.TryGetComponent<FootprintModelView>(out var model))

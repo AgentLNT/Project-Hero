@@ -12,4 +12,69 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 01511c6326086974ab1e98830528a667, type: 3}
   m_Name: ForRadius3
   m_EditorClassIdentifier: 
-  Actions: []
+  Actions:
+  - ID: quick_slash
+    Data:
+      Name: Quick Slash
+      Type: 1
+      BaseTime: 0.5
+      BaseDamage: 15
+      ImpactType: 1
+      StaminaCost: 10
+      ForceMultiplier: 0.8
+      Pattern: {fileID: 11400000, guid: 665e17f7f1b04db7a6925c6267bd1ac0, type: 2}
+    Impact: 480
+    ControlEffects: 0
+    DisplacementDirectionOffset: 0
+  - ID: heavy_smash
+    Data:
+      Name: Heavy Smash
+      Type: 1
+      BaseTime: 1.5
+      BaseDamage: 40
+      ImpactType: 0
+      StaminaCost: 25
+      ForceMultiplier: 1.6
+      Pattern: {fileID: 11400000, guid: dcb7863ad32d45188bd0676359411e42, type: 2}
+    Impact: 1600
+    ControlEffects: 7
+    DisplacementDirectionOffset: 0
+  - ID: wide_cleave
+    Data:
+      Name: Wide Cleave
+      Type: 1
+      BaseTime: 1
+      BaseDamage: 20
+      ImpactType: 1
+      StaminaCost: 20
+      ForceMultiplier: 1.2
+      Pattern: {fileID: 11400000, guid: a9ad34ba09404839818b76da5b80ed38, type: 2}
+    Impact: 720
+    ControlEffects: 2
+    DisplacementDirectionOffset: 0
+  - ID: spear_thrust
+    Data:
+      Name: Spear Thrust
+      Type: 1
+      BaseTime: 0.8
+      BaseDamage: 25
+      ImpactType: 2
+      StaminaCost: 15
+      ForceMultiplier: 1
+      Pattern: {fileID: 11400000, guid: f3a93f6d17154cd0ad366a9332bc7a3b, type: 2}
+    Impact: 300
+    ControlEffects: 0
+    DisplacementDirectionOffset: 0
+  - ID: whirlwind
+    Data:
+      Name: Whirlwind
+      Type: 1
+      BaseTime: 2
+      BaseDamage: 30
+      ImpactType: 1
+      StaminaCost: 40
+      ForceMultiplier: 2.5
+      Pattern: {fileID: 11400000, guid: 19164dd8f668452d854f10ad5f2386c7, type: 2}
+    Impact: 1500
+    ControlEffects: 1
+    DisplacementDirectionOffset: 0

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using ProjectHero.Authoring;
+using ProjectHero.Core.Compatibility.Authoring;
 using ProjectHero.Logic.Combat;
 using ProjectHero.Core.Compatibility.Runtime;
 using ProjectHero.Logic.Actions;
@@ -30,6 +31,13 @@ namespace ProjectHero.Tests.PlayMode
             => value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(value);
         private static void Click(object button)
             => ((UnityEvent)button.GetType().GetProperty("onClick").GetValue(button)).Invoke();
+
+        private static void AppendAuthoredUnits(MonoBehaviour source, BattleUnitSceneSlot[] placements)
+        {
+            var field = source.GetType().GetField("_authoredUnits", BindingFlags.Instance | BindingFlags.NonPublic);
+            var existing = (BattleUnitSceneSlot[])field.GetValue(source);
+            field.SetValue(source, existing.Concat(placements).ToArray());
+        }
 
         [UnityTest] public IEnumerator FixedWindowHudRemovesEndTurnAndShowsOutOfRangeRejection()
         {
@@ -355,6 +363,54 @@ namespace ProjectHero.Tests.PlayMode
             yield return null;
         }
 
+        [UnityTest] public IEnumerator UnitSkillSetReachesTheProductionHudWithTheSelectedVolume()
+        {
+            yield return LoadMainScene();
+            Bootstrap.StopBattle("skill-set-prepare"); Bootstrap.ReleaseBattle();
+            var original = (MonoBehaviour)Field(Bootstrap, "_simulationSourceSlot");
+            var source = (MonoBehaviour)NewGameObject("SkillSetScenario").AddComponent(original.GetType());
+            UnityEditor.EditorUtility.CopySerialized(original, source);
+            var profile = ScriptableObject.CreateInstance<BattleUnitProfile>();
+            try
+            {
+                profile.DefinitionId = "unit.test.hud_skill_set";
+                profile.Kind = UnitKind.Combatant;
+                profile.Control = UnitControl.PlayerOnly;
+                profile.HitPoints = 50;
+                profile.ImpactResistance = 20;
+                profile.SkillSet = Resources.Load<BattleSkillSetProfile>("ActionLibrary/StarterBattleSkillSet");
+                profile.CustomVolume = Resources.Load<ProjectHero.Core.Grid.UnitVolume>("Unit Volume/Radius_2");
+                profile.VisualPrefab = NewGameObject("SkillSetTestBody");
+                Assert.That(profile.SkillSet, Is.Not.Null);
+                Assert.That(profile.CustomVolume, Is.Not.Null);
+                var placements = new[]
+                {
+                    new BattleUnitSceneSlot { SlotId = "fighter.skill_set", Profile = profile,
+                        Position = new Vector2Int(-10, 0), Controller = BattleUnitController.Player }
+                };
+                const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+                AppendAuthoredUnits(source, placements);
+                Bootstrap.GetType().GetField("_simulationSourceSlot", fields).SetValue(Bootstrap, source);
+                Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+                Bootstrap.DriveFrameForTests(0, 1f / 60);
+                var hud = UnityEngine.Object.FindAnyObjectByType<BattlePresentationView>();
+                var decision = hud.Model.Decision;
+                var fighter = decision.VisibleUnits.Single(unit => unit.DefinitionId == profile.DefinitionId);
+                var unitId = new UnitId(fighter.UnitId);
+                Assert.That(decision.ControlledUnitIds, Does.Contain(unitId));
+                var thrustId = new ActionSpecId("action.spear_thrust.radius_2");
+                Assert.That(decision.ActionSetOf(unitId), Does.Contain(thrustId));
+                Assert.That(decision.ActionSetOf(unitId).Contains(new ActionSpecId("action.spear_thrust.radius_1")), Is.False);
+                Assert.That(((AttackPayloadSpec)decision.FindAction(thrustId).Payload).Pattern.AttackPatternId.Value,
+                    Is.EqualTo("pattern.thrust.radius_2"));
+            }
+            finally
+            {
+                Bootstrap.StopBattle("skill-set-complete"); Bootstrap.ReleaseBattle();
+                UnityEngine.Object.DestroyImmediate(profile);
+            }
+        }
+
         [UnityTest] public IEnumerator EnvironmentPrefabsFitTheirFootprintsAndFollowSnapshots()
         {
             yield return LoadMainScene();
@@ -371,7 +427,7 @@ namespace ProjectHero.Tests.PlayMode
                 Placement("SmallWoodenCrate", "model.small.lower", 0, -8, GridDirection.EastNorth)
             };
             BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
-            source.GetType().GetField("_authoredUnits", fields).SetValue(source, placements);
+            AppendAuthoredUnits(source, placements);
             Bootstrap.GetType().GetField("_simulationSourceSlot", fields).SetValue(Bootstrap, source);
             var seed = ((IBattleSimulationSource)source).BuildSeed();
             Assert.That(seed, Is.Not.Null, ((IBattleSimulationSource)source).LastConfigurationError);
@@ -423,11 +479,11 @@ namespace ProjectHero.Tests.PlayMode
             Assert.That(props.Any(unit => presentation.Registry.TryGetView(unit.UnitId, out _)), Is.False);
             yield return null;
 
-            BattleUnitScenePlacement Placement(string asset, string slot, int x, int y, GridDirection facing = GridDirection.East)
+            BattleUnitSceneSlot Placement(string asset, string slot, int x, int y, GridDirection facing = GridDirection.East)
             {
                 var profile = Resources.Load<BattleUnitProfile>("BattleUnits/" + asset);
                 Assert.That(profile?.VisualPrefab, Is.Not.Null, asset);
-                return new BattleUnitScenePlacement
+                return new BattleUnitSceneSlot
                 {
                     SlotId = slot, Profile = profile, Position = new Vector2Int(x, y), Facing = facing
                 };
@@ -458,7 +514,8 @@ namespace ProjectHero.Tests.PlayMode
             var authored = BattleDefinitionBuilder.WithAuthoredUnits(original.Definition, original.EncounterId, placements);
             Assert.That(authored.Succeeded, Is.True, string.Join(", ", authored.ErrorKeys()));
             var source = NewGameObject("TrianglePickingScenario").AddComponent<Task11SceneScenarioSource>();
-            source.Seed = new BattleSimulationSeed(authored.Definition, original.EncounterId, original.RuntimeInputs, "Triangle picking test");
+            source.Seed = new BattleSimulationSeed(authored.Definition, original.EncounterId, original.RuntimeInputs,
+                "Triangle picking test", sceneUnitViews: original.SceneUnitViews);
             Bootstrap.GetType().GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(Bootstrap, source);
             Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
             Bootstrap.DriveFrameForTests(0, 1f / 60);

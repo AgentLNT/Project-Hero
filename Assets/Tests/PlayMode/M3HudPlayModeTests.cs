@@ -92,9 +92,9 @@ namespace ProjectHero.Tests.PlayMode
             var source = NewGameObject("M3ExplicitSceneFixture").AddComponent<Task11SceneScenarioSource>();
             source.Seed = Task12BSceneEvidenceTests.Configure(original, useHealthThresholds: true);
             Bootstrap.GetType().GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(Bootstrap, source);
-            var view = View; var oldViews = (CombatUnitView[])Field(view.Registry, "_views");
+            var view = View;
             var thirdView = NewGameObject("M3ThirdAttacker").AddComponent<CombatUnitView>(); thirdView.Configure("t12b_third", UnityEngine.Object.FindFirstObjectByType<GridView>());
-            view.Registry.Configure(oldViews.Concat(new[] {thirdView}).ToArray());
+            view.Registry.Configure(new[] {thirdView});
             Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection); Drive(0);
             var hero = View.Model.Decision.ControlledUnitIds.Single(); var third = Simulation.CurrentTurnWindow.OwnerUnitId;
             var warm = new ActionSpecId("action.t12b.scene.warm"); var light = new ActionSpecId("action.t12b.scene.light");

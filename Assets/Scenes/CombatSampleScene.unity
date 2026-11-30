@@ -2889,7 +2889,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 95fce8ea7f94e5f45980f203a97dc17e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.CombatUnitView
-  _encounterSlotId: hero
+  _encounterSlotId:
   _grid: {fileID: 1306963361}
   _displacementSeconds: 0.12
   _heightOffset: 2.07
@@ -4243,7 +4243,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 95fce8ea7f94e5f45980f203a97dc17e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.CombatUnitView
-  _encounterSlotId: enemy
+  _encounterSlotId:
   _grid: {fileID: 1306963361}
   _displacementSeconds: 0.12
   _heightOffset: 2.43
@@ -5082,9 +5082,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 61f4abe2bd091724c82c42a212c09141, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.BattleViewRegistry
-  _views:
-  - {fileID: 776904713}
-  - {fileID: 1072590965}
+  _views: []
 --- !u!114 &1306963361
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5841,19 +5839,6 @@ MonoBehaviour:
   _viewConsumerSlot: {fileID: 1306963359}
   _autoStart: 1
   _requestedMode: 2
---- !u!114 &1572899359
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1572899353}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f7b5c0c958b94c7297c979cd44fc79cd, type: 3}
-  m_Name:
-  m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.BattleFrameProbe
-  _presentation: {fileID: 1306963359}
 --- !u!114 &1572899358
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5889,6 +5874,40 @@ MonoBehaviour:
   _useExplicitControlEffects: 1
   _tempo: 1
   _useUtilityEnemyAi: 1
+  _useScalarImpact: 0
+  _wallDamagePermille: 1000
+  _heroWeapon: {fileID: 0}
+  _enemyWeapon: {fileID: 0}
+  _staticWallCells: []
+  _useAuthoredRoster: 1
+  _authoredUnits:
+  - SlotId: hero
+    Profile: {fileID: 11400000, guid: a98a835ba7044de09af3e2f9fab42106, type: 2}
+    Position: {x: -5, y: -5}
+    Facing: 0
+    Faction: 0
+    Controller: 1
+    SceneView: {fileID: 776904713}
+  - SlotId: enemy
+    Profile: {fileID: 11400000, guid: fb2876068818451ea38894ff0de02949, type: 2}
+    Position: {x: 5, y: 5}
+    Facing: 0
+    Faction: 1
+    Controller: 2
+    SceneView: {fileID: 1072590965}
+--- !u!114 &1572899359
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1572899353}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f7b5c0c958b94c7297c979cd44fc79cd, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.BattleFrameProbe
+  _presentation: {fileID: 1306963359}
 --- !u!1 &1581931184
 GameObject:
   m_ObjectHideFlags: 0

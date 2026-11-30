@@ -215,6 +215,8 @@ namespace ProjectHero.UnityView
             if (id.Contains("spear_thrust")) return "突刺";
             if (id.Contains("whirlwind")) return "旋风斩";
             if (id.Contains("wide_cleave")) return "横扫";
+            var segments = id.Split('.');
+            if (segments.Length > 3 && segments[2] == "authored") return segments[1].Replace('_', ' ');
             return id;
         }
         public static string Explain(string code) => code switch

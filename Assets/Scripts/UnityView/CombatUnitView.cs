@@ -10,10 +10,12 @@ using UnityEngine;
 
 namespace ProjectHero.UnityView
 {
-    /// <summary>Only slot metadata is authored. Runtime unit and faction IDs come from initialization.</summary>
+    /// <summary>Applies the snapshots and events of the assigned runtime unit to its scene model.</summary>
     public sealed class CombatUnitView : MonoBehaviour
     {
-        [SerializeField] private string _encounterSlotId;
+        // Serialized for the legacy comparison scene. Authored views receive their runtime unit directly.
+        [SerializeField, HideInInspector]
+        private string _encounterSlotId;
         [SerializeField] private GridView _grid;
         [SerializeField, Min(0.001f)] private float _displacementSeconds = 0.12f;
         [SerializeField] private float _heightOffset;
@@ -69,16 +71,22 @@ namespace ProjectHero.UnityView
 
         public void Bind(BattleInitializationResult mapping, UnitSnapshot snapshot)
         {
+            var slot = new EncounterSlotId(_encounterSlotId);
+            if (!mapping.SlotToUnitId.TryGetValue(slot, out var unit)
+                || !mapping.SlotToFaction.TryGetValue(slot, out var faction))
+                throw new LogicDefinitionException("VIEW_SLOT_BINDING_INVALID", _encounterSlotId);
+            Bind(unit, faction, snapshot);
+        }
+
+        internal void Bind(UnitId unit, FactionId faction, UnitSnapshot snapshot)
+        {
+            if (_grid == null || snapshot == null || snapshot.UnitId != unit.Value || snapshot.FactionId != faction.Value)
+                throw new LogicDefinitionException("VIEW_SLOT_BINDING_INVALID", name + "|" + unit.Value);
             if (!UnitId.IsValid)
             {
                 _originalPosition = transform.position; _originalRotation = transform.rotation;
                 _originalBodyActive = _bodyVisual != null && _bodyVisual.gameObject.activeSelf;
             }
-            var slot = new EncounterSlotId(_encounterSlotId);
-            if (_grid == null || !mapping.SlotToUnitId.TryGetValue(slot, out var unit)
-                || !mapping.SlotToFaction.TryGetValue(slot, out var faction)
-                || snapshot == null || snapshot.UnitId != unit.Value || snapshot.FactionId != faction.Value)
-                throw new LogicDefinitionException("VIEW_SLOT_BINDING_INVALID", _encounterSlotId);
             UnitId = unit; FactionId = faction; LatestSnapshot = snapshot;
             _interpolating = false;
             _movementPlanId = 0; _forced = false;
@@ -159,7 +167,7 @@ namespace ProjectHero.UnityView
         public void ApplySnapshot(UnitSnapshot snapshot)
         {
             if (snapshot == null || snapshot.UnitId != UnitId.Value || snapshot.FactionId != FactionId.Value)
-                throw new LogicDefinitionException("VIEW_SNAPSHOT_BINDING_MISMATCH", _encounterSlotId);
+                throw new LogicDefinitionException("VIEW_SNAPSHOT_BINDING_MISMATCH", name + "|" + UnitId.Value);
             LatestSnapshot = snapshot;
             transform.rotation = _grid.transform.rotation * Quaternion.Euler(0, -30 * snapshot.Facing, 0);
             if (snapshot.IsAlive) _footprintModel?.ShowFacing((GridDirection)snapshot.Facing);

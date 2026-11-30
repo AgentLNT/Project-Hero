@@ -33,13 +33,12 @@ namespace ProjectHero.Tests.PlayMode
             var source=NewGameObject("Task12CSceneSource").AddComponent<Task11SceneScenarioSource>(); source.Seed=seed;
             Bootstrap.GetType().GetField("_simulationSourceSlot",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Bootstrap,source);
             var presentation=UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>();
-            var views=(CombatUnitView[])Field(presentation.Registry,"_views");
             var third=NewGameObject("Task12CThirdView").AddComponent<CombatUnitView>();
             third.Configure("t12b_third",UnityEngine.Object.FindFirstObjectByType<GridView>());
             var body=GameObject.CreatePrimitive(PrimitiveType.Capsule); body.transform.SetParent(third.transform,false);
             body.transform.localScale=Vector3.one*.7f; body.GetComponent<Renderer>().sharedMaterial=
-                views.SelectMany(v=>v.GetComponentsInChildren<Renderer>(true)).First().sharedMaterial;
-            third.ConfigureBody(body.transform,null); presentation.Registry.Configure(views.Concat(new[] {third}).ToArray());
+                original.SceneUnitViews.Values.SelectMany(v=>v.GetComponentsInChildren<Renderer>(true)).First().sharedMaterial;
+            third.ConfigureBody(body.transform,null); presentation.Registry.Configure(new[] {third});
             var capture=NewGameObject("Task12CEvents").AddComponent<Task12BRecordingView>(); capture.Target=presentation;
             Bootstrap.GetType().GetField("_viewConsumerSlot",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Bootstrap,capture);
             Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New),Is.True,Bootstrap.StartupRejection);

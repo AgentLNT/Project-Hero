@@ -179,11 +179,12 @@ namespace ProjectHero.Tests.PlayMode
                 d.Volumes, d.MovementPatterns, d.ActionSets, d.StatusEffects, d.Encounters, d.DefaultDynamicSpawnPolicy);
             d = d with { Actions = actions, BattleDefinitionHashValue = definitionHash };
             var source = NewGameObject("M4ExplicitRangeSource").AddComponent<Task11SceneScenarioSource>();
-            source.Seed = new BattleSimulationSeed(d, seed.EncounterId, seed.RuntimeInputs, "M4 explicit long public telegraph fixture");
+            source.Seed = new BattleSimulationSeed(d, seed.EncounterId, seed.RuntimeInputs,
+                "M4 explicit long public telegraph fixture", sceneUnitViews: seed.SceneUnitViews);
             Bootstrap.GetType().GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(Bootstrap, source);
             var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>();
             var third = NewGameObject("M4ThirdAttacker").AddComponent<CombatUnitView>(); third.Configure("t12b_third", UnityEngine.Object.FindFirstObjectByType<GridView>());
-            view.Registry.Configure(((CombatUnitView[])Field(view.Registry, "_views")).Concat(new[] {third}).ToArray());
+            view.Registry.Configure(new[] {third});
             Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
             Drive(180); var enemy = Simulation.CurrentTurnWindow.OwnerUnitId; var hero = view.Model.Decision.ControlledUnitIds.Single();
             var controller = d.FindEncounter(seed.EncounterId).Controllers.Single(c => c.ControllerId.Value != view.PlayerControllerId).ControllerId;

@@ -2,6 +2,7 @@ using UnityEngine;
 using System.Collections.Generic;
 using ProjectHero.Core.Physics;
 using ProjectHero.Core.Combat;
+using ProjectHero.Logic.Actions;
 
 namespace ProjectHero.Core.Actions
 {
@@ -13,6 +14,10 @@ namespace ProjectHero.Core.Actions
         {
             public string ID; // Unique ID for lookup (e.g. "HeavyCharge_L")
             public Action Data;
+            [Tooltip("新技能集使用的标量冲击。为零时使用动作的 Force Multiplier。")]
+            [Min(0)] public float Impact;
+            public AttackControlEffects ControlEffects;
+            [Range(-11, 11)] public int DisplacementDirectionOffset;
         }
 
         public List<ActionEntry> Actions = new List<ActionEntry>();

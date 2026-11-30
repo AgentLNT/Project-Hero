@@ -95,7 +95,8 @@ namespace ProjectHero.Tests.PlayMode
             d=new BattleDefinition(d.RulesVersion,d.TicksPerSecond,d.Rules,d.ConcurrentAction,d.ReactionRules,d.AdrenalineRules,d.FactionModel,
                 d.DamageChannels,d.ImpactProfiles,units,actions,patterns,volumes,d.MovementPatterns,sets,d.StatusEffects,encounters,d.DefaultDynamicSpawnPolicy,hash);
             return new BattleSimulationSeed(d,e.EncounterId,new BattleRuntimeInputs(original.RuntimeInputs.InitialRngSeed,d.ConcurrentAction.MetaResourceCost),
-                "12B actual main-scene fixture: three explicit actors, Player command entries, 180 tick windows, defense 60/60/30, damage-funded adrenaline, deterministic attack timings; hash="+hash);
+                "12B actual main-scene fixture: three explicit actors, Player command entries, 180 tick windows, defense 60/60/30, damage-funded adrenaline, deterministic attack timings; hash="+hash,
+                sceneUnitViews: original.SceneUnitViews);
         }
         void Drive(long tick) {while(((BattleSimulation)Field(Bootstrap.NewDriver,"_simulation")).Tick<tick) Bootstrap.DriveFrameForTests(0,1f/60);}
         static void Submit(BattleSimulation s,ControllerId controller,CommandRequest request)
@@ -116,14 +117,13 @@ namespace ProjectHero.Tests.PlayMode
             var source=NewGameObject("Task12BSceneSource").AddComponent<Task11SceneScenarioSource>(); source.Seed=Configure(original);
             Bootstrap.GetType().GetField("_simulationSourceSlot",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Bootstrap,source);
             var authoredPresentation=UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>();
-            var oldViews=(CombatUnitView[])Field(authoredPresentation.Registry,"_views");
             var thirdView=NewGameObject("Task12BThirdAttackerView").AddComponent<CombatUnitView>();
             thirdView.Configure("t12b_third",UnityEngine.Object.FindFirstObjectByType<GridView>());
             var thirdBody=GameObject.CreatePrimitive(PrimitiveType.Capsule); thirdBody.name="ThirdAttackerBody";
             thirdBody.transform.SetParent(thirdView.transform,false); thirdBody.transform.localScale=Vector3.one*.7f;
-            thirdBody.GetComponent<Renderer>().sharedMaterial=oldViews.SelectMany(v=>v.GetComponentsInChildren<Renderer>(true)).First().sharedMaterial;
+            thirdBody.GetComponent<Renderer>().sharedMaterial=original.SceneUnitViews.Values.SelectMany(v=>v.GetComponentsInChildren<Renderer>(true)).First().sharedMaterial;
             thirdView.ConfigureBody(thirdBody.transform,null);
-            authoredPresentation.Registry.Configure(oldViews.Concat(new[] {thirdView}).ToArray());
+            authoredPresentation.Registry.Configure(new[] {thirdView});
             var capture=NewGameObject("Task12BCommittedEventCapture").AddComponent<Task12BRecordingView>(); capture.Target=authoredPresentation;
             Bootstrap.GetType().GetField("_viewConsumerSlot",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(Bootstrap,capture);
             Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New),Is.True,Bootstrap.StartupRejection); Drive(0);
