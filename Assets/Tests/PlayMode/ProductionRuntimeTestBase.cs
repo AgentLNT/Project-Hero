@@ -88,7 +88,7 @@ namespace ProjectHero.Tests.PlayMode
             UsingProductionScene = true;
         }
 
-        protected IEnumerator LoadMainScene()
+        protected IEnumerator LoadMainScene(bool startBattle = true)
         {
             if (UseLegacyComparisonScene)
             {
@@ -97,7 +97,7 @@ namespace ProjectHero.Tests.PlayMode
             }
             yield return SceneManager.LoadSceneAsync(MainSceneName, LoadSceneMode.Single);
             yield return null;
-            ResolveBootstrap();
+            ResolveBootstrap(startProductionBattle: startBattle);
             UsingProductionScene = true;
         }
         protected virtual bool UseLegacyComparisonScene => false;
@@ -131,7 +131,7 @@ namespace ProjectHero.Tests.PlayMode
             return guid;
         }
 #endif
-        protected void ResolveBootstrap(bool requireExactlyOne = true)
+        protected void ResolveBootstrap(bool requireExactlyOne = true, bool startProductionBattle = false)
         {
             var snapshot = BattleRuntimeBootstrap.EnumerateLiveInstances();
             Bootstrap = null;
@@ -146,7 +146,9 @@ namespace ProjectHero.Tests.PlayMode
                 paths.Add(BattleRuntimeBootstrap.DescribePath(candidate));
                 if (Bootstrap == null) Bootstrap = candidate;
             }
-            if (Bootstrap != null && !UseHudAutoPause)
+            if (Bootstrap != null && startProductionBattle && !Bootstrap.BattleCreated)
+                Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+            if (Bootstrap != null && Bootstrap.BattleCreated && !UseHudAutoPause)
             {
                 Bootstrap.Clock.AutoPauseOwnWindow = false; Bootstrap.Clock.AutoPauseThreat = false;
                 Bootstrap.NewDriver.ResumeTactically();

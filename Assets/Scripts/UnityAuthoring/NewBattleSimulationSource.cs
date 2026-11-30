@@ -60,8 +60,10 @@ namespace ProjectHero.Core.Compatibility.Authoring
         private BattleSimulationSeed _seed;
         private string _error;
         private bool _built;
+        private WeaponBattleProfile _playerMainHand;
         public string SourceName => nameof(NewBattleSimulationSource);
         public string LastConfigurationError { get { Build(); return _error; } }
+        public WeaponBattleProfile DefaultPlayerMainHand => PlayerSlot()?.Profile.MainHand;
 
         public void Configure(LegacyUnitStatInputs hero, LegacyUnitStatInputs enemy, ulong rngSeed, int metaResource)
         {
@@ -70,6 +72,20 @@ namespace ProjectHero.Core.Compatibility.Authoring
             _initialRngSeed = unchecked((long)rngSeed); _initialMetaResource = metaResource;
         }
         public BattleSimulationSeed BuildSeed() { Build(); return _seed; }
+
+        public bool TrySetPlayerMainHand(WeaponBattleProfile weapon)
+        {
+            if (weapon == null || GetComponent<BattleRuntimeBootstrap>()?.BattleCreated == true || PlayerSlot() == null) return false;
+            _playerMainHand = weapon;
+            _seed = null;
+            _error = null;
+            _built = false;
+            return true;
+        }
+
+        private BattleUnitSceneSlot PlayerSlot() => _authoredUnits?.FirstOrDefault(slot => slot?.SlotId == LegacyIdMigrationManifest.SlotHero
+            && slot.Controller == BattleUnitController.Player && slot.Profile != null);
+
         private void Build()
         {
             if (_built) return;
@@ -104,7 +120,8 @@ namespace ProjectHero.Core.Compatibility.Authoring
                 if (!result.Succeeded) { _error = "NEW_SOURCE_DEFINITION_INVALID|" + string.Join(",", result.ErrorCodes()); return; }
                 var encounterId = new EncounterDefinitionId(LegacyIdMigrationManifest.MainEncounterId);
                 var definition = _useUtilityEnemyAi ? BattleDefinitionBuilder.WithProductionEnemyAi(result.Definition) : result.Definition;
-                var placements = Array.ConvertAll(roster, slot => slot?.Read());
+                var placements = Array.ConvertAll(roster, slot => slot?.Read(slot.SlotId == LegacyIdMigrationManifest.SlotHero
+                    ? _playerMainHand : null));
                 if (placements.Length > 0)
                 {
                     var authored = BattleDefinitionBuilder.WithAuthoredUnits(definition, encounterId, placements, _useAuthoredRoster);

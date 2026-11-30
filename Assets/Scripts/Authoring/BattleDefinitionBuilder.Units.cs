@@ -195,9 +195,9 @@ namespace ProjectHero.Authoring
                     actions, orderedPatterns, orderedVolumes, source.MovementPatterns, orderedActionSets,
                     source.StatusEffects, encounters, source.DefaultDynamicSpawnPolicy)
             };
-            return BattleDefinitionBuildResult.Success(definition, null);
             AddIfError(errors, DynamicUnitSpawnDefinition.ValidateAll(definition, encounter), encounterId.Value);
             if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
+            return WithMainHandEquipment(definition, encounter, placements, errors);
         }
 
         private static bool SameVolume(VolumeSpec first, VolumeSpec second)

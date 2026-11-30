@@ -2,6 +2,7 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using TMPro;
 using NUnit.Framework;
 using ProjectHero.Authoring;
 using ProjectHero.Authoring.Legacy;
@@ -14,8 +15,10 @@ using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Initialization;
 using ProjectHero.Logic.Replay;
 using ProjectHero.Logic.Simulation;
+using ProjectHero.UnityView;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UI;
 
 namespace ProjectHero.Tests.PlayMode
 {
@@ -23,6 +26,85 @@ namespace ProjectHero.Tests.PlayMode
     {
         protected override bool UseLegacyComparisonScene => false;
 
+        [UnityTest] public IEnumerator AuthoredSceneViewsBindByReferenceOnBattleRestart()
+        {
+            yield return LoadMainScene(startBattle: false);
+            var source = Object.FindFirstObjectByType<NewBattleSimulationSource>();
+            var seed = source.BuildSeed();
+            var hero = seed.SceneUnitViews[new EncounterSlotId(LegacyIdMigrationManifest.SlotHero)];
+            var enemy = seed.SceneUnitViews[new EncounterSlotId(LegacyIdMigrationManifest.SlotEnemy)];
+            Assert.That(hero.gameObject.name, Is.EqualTo("Player"));
+            Assert.That(enemy.gameObject.name, Is.EqualTo("Enemy"));
+            Assert.That(hero.EncounterSlotId, Is.Null.Or.Empty);
+            Assert.That(enemy.EncounterSlotId, Is.Null.Or.Empty);
+            hero.gameObject.name = "Renamed player scene object";
+            enemy.gameObject.name = "Renamed enemy scene object";
+            var initial = BattleInitializer.BuildInitialState(seed.Definition, seed.EncounterId, seed.RuntimeInputs);
+            var presentation = Object.FindFirstObjectByType<BattlePresentationView>();
+            for (int start = 0; start < 2; start++)
+            {
+                Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+                Assert.That(presentation.Model.Decision.ControlledUnitIds.Single(), Is.EqualTo(hero.UnitId));
+                foreach (var entry in seed.SceneUnitViews)
+                {
+                    var id = initial.SlotToUnitId[entry.Key];
+                    Assert.That(presentation.Registry.TryGetView(id.Value, out var bound), Is.True);
+                    Assert.That(bound, Is.SameAs(entry.Value));
+                    Assert.That(bound.FactionId, Is.EqualTo(initial.SlotToFaction[entry.Key]));
+                }
+                Bootstrap.StopBattle("view-reference-test");
+                Bootstrap.ReleaseBattle();
+                Assert.That(hero.UnitId.IsValid || enemy.UnitId.IsValid, Is.False);
+            }
+        }
+
+        [UnityTest] public IEnumerator AuthoredRosterRejectsOneSceneViewAssignedToTwoSlots()
+        {
+            yield return LoadMainScene(startBattle: false);
+            var original = Object.FindFirstObjectByType<NewBattleSimulationSource>();
+            var source = NewGameObject("DuplicateSceneViewRoster").AddComponent<NewBattleSimulationSource>();
+            UnityEditor.EditorUtility.CopySerialized(original, source);
+            var authoring = new UnityEditor.SerializedObject(source);
+            var roster = authoring.FindProperty("_authoredUnits");
+            var heroView = roster.GetArrayElementAtIndex(0).FindPropertyRelative("SceneView");
+            var enemyView = roster.GetArrayElementAtIndex(1).FindPropertyRelative("SceneView");
+            var hero = (CombatUnitView)heroView.objectReferenceValue;
+            enemyView.objectReferenceValue = hero;
+            authoring.ApplyModifiedPropertiesWithoutUndo();
+            typeof(BattleRuntimeBootstrap).GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(Bootstrap, source);
+
+            Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.False);
+            Assert.That(Bootstrap.StartupRejection, Does.Contain("VIEW_SCENE_REFERENCE_DUPLICATE"));
+            Assert.That(hero.UnitId.IsValid, Is.False);
+        }
+
+        [UnityTest] public IEnumerator PreBattleWeaponButtonsEquipThePlayerBeforeTheFirstTick()
+        {
+            foreach (var (label, move, other) in new[] { ("长枪", "spear_thrust", "heavy_smash"), ("战锤", "heavy_smash", "spear_thrust") })
+            {
+                yield return LoadMainScene(startBattle: false);
+                Assert.That(Bootstrap.BattleCreated, Is.False);
+                var menu = GameObject.Find("Battle equipment");
+                Assert.That(menu, Is.Not.Null);
+                var buttons = menu.GetComponentsInChildren<Button>();
+                buttons.Single(button => button.GetComponentInChildren<TMP_Text>().text.StartsWith(label, System.StringComparison.Ordinal)).onClick.Invoke();
+                buttons.Single(button => button.name == "Start equipped battle").onClick.Invoke();
+                Assert.That(Bootstrap.BattleCreated, Is.True, Bootstrap.StartupRejection);
+                Assert.That(menu.activeSelf, Is.False);
+
+                var hud = Object.FindAnyObjectByType<ProjectHero.UnityView.BattlePresentationView>();
+                var player = hud.Model.Decision.ControlledUnitIds.Single();
+                var actions = hud.Model.Decision.ActionSetOf(player).Select(hud.Model.Decision.FindAction).ToArray();
+                Assert.That(actions.Single(action => action.Type == ActionType.Attack).ActionSpecId.Value,
+                    Does.StartWith($"action.{move}.equipped."));
+                Assert.That(actions.Any(action => action.ActionSpecId.Value.StartsWith($"action.{other}.")), Is.False);
+                Assert.That(actions.Select(action => action.Type), Does.Contain(ActionType.Move));
+                var actionPanel = (RectTransform)hud.GetType().GetField("_actions", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hud);
+                Assert.That(actionPanel.GetComponentsInChildren<Button>(true).Any(button => button.GetComponentInChildren<TMP_Text>()?.text
+                    == (label == "长枪" ? "突刺" : "重击")), Is.True);
+            }
+        }
         [UnityTest] public IEnumerator ProductionSceneUsesOnlyNewAndRejectsLegacyStartup()
         {
             yield return LoadMainScene();

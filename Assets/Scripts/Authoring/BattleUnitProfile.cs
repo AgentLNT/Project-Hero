@@ -18,6 +18,10 @@ namespace ProjectHero.Authoring
         public ProjectHero.Core.Grid.UnitVolume CustomVolume;
         [Tooltip("按此单位的体积选择技能集中的动作库。")]
         public BattleSkillSetProfile SkillSet;
+        [Tooltip("单位进入战斗时默认装备的主手武器。")]
+        public WeaponBattleProfile MainHand;
+        [Range(1, 5)] public int Strength = 1;
+        [Range(1, 5)] public int Agility = 1;
         [Tooltip("场景中的视觉模型。")]
         public GameObject VisualPrefab;
         public string VolumeId = "unit_volume.hex.radius_1";
@@ -53,7 +57,7 @@ namespace ProjectHero.Authoring
     {
         public BattleUnitPlacement(EncounterSlotId slotId, UnitDefinition unit, GridPoint position,
             GridDirection facing, FactionId factionId = default, ControllerId controllerId = default, VolumeSpec volume = null,
-            BattleSkillSetProfile skillSet = null)
+            BattleSkillSetProfile skillSet = null, WeaponBattleProfile mainHand = null, CombatAttributesV05 weaponAttributes = null)
         {
             SlotId = slotId;
             Unit = unit;
@@ -63,6 +67,8 @@ namespace ProjectHero.Authoring
             ControllerId = controllerId;
             Volume = volume;
             SkillSet = skillSet;
+            MainHand = mainHand;
+            WeaponAttributes = weaponAttributes;
         }
 
         public EncounterSlotId SlotId { get; }
@@ -73,6 +79,8 @@ namespace ProjectHero.Authoring
         public ControllerId ControllerId { get; }
         public VolumeSpec Volume { get; }
         public BattleSkillSetProfile SkillSet { get; }
+        public WeaponBattleProfile MainHand { get; }
+        public CombatAttributesV05 WeaponAttributes { get; }
     }
 
     public enum BattleUnitController { None, Player, EnemyAi }
@@ -88,7 +96,7 @@ namespace ProjectHero.Authoring
         public BattleUnitFaction Faction;
         public BattleUnitController Controller;
 
-        public BattleUnitPlacement Read()
+        public BattleUnitPlacement Read(WeaponBattleProfile mainHandOverride = null)
             => new(new EncounterSlotId(SlotId), Profile == null ? null : Profile.BuildDefinition(),
                 new GridPoint(Position.x, Position.y), Facing,
                 Faction == BattleUnitFaction.Monster ? FactionIds.Monster : FactionIds.Hero,
@@ -97,6 +105,8 @@ namespace ProjectHero.Authoring
                     BattleUnitController.Player => new ControllerId(LegacyIdMigrationManifest.ControllerPlayer),
                     BattleUnitController.EnemyAi => new ControllerId(LegacyIdMigrationManifest.ControllerEnemyAi),
                     _ => default
-                }, Profile == null ? null : Profile.BuildCustomVolume(), Profile == null ? null : Profile.SkillSet);
+                }, Profile == null ? null : Profile.BuildCustomVolume(), Profile == null ? null : Profile.SkillSet,
+                mainHandOverride != null ? mainHandOverride : Profile?.MainHand,
+                Profile == null ? null : new CombatAttributesV05(Profile.Strength, Profile.Agility));
     }
 }

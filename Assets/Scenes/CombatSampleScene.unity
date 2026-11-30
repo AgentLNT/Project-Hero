@@ -5801,6 +5801,7 @@ GameObject:
   - component: {fileID: 1572899357}
   - component: {fileID: 1572899358}
   - component: {fileID: 1572899359}
+  - component: {fileID: 1572899360}
   m_Layer: 0
   m_Name: CombatDemo
   m_TagString: Untagged
@@ -5837,7 +5838,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: ProjectHero.Compatibility.Runtime::ProjectHero.Core.Compatibility.Runtime.BattleRuntimeBootstrap
   _simulationSourceSlot: {fileID: 1572899358}
   _viewConsumerSlot: {fileID: 1306963359}
-  _autoStart: 1
+  _autoStart: 0
   _requestedMode: 2
 --- !u!114 &1572899358
 MonoBehaviour:
@@ -5908,6 +5909,21 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.BattleFrameProbe
   _presentation: {fileID: 1306963359}
+--- !u!114 &1572899360
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1572899353}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4c3f23371aff442796588df02afdf1c4, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: ProjectHero.UnityAuthoring::ProjectHero.Core.Compatibility.Authoring.BattleEquipmentMenu
+  _weapons:
+  - {fileID: 11400000, guid: df21c216974f4c62a26d5220503ce94c, type: 2}
+  - {fileID: 11400000, guid: e39deb1d43264c3583267a4e47bbd3e0, type: 2}
 --- !u!1 &1581931184
 GameObject:
   m_ObjectHideFlags: 0

@@ -4,6 +4,7 @@ using ProjectHero.Authoring.Compatibility;
 using ProjectHero.Authoring.Legacy;
 using ProjectHero.Logic.Actions;
 using ProjectHero.Logic.Combat;
+using ProjectHero.Logic.Commands;
 using ProjectHero.Logic.Factions;
 using ProjectHero.Logic.Grid;
 using ProjectHero.Logic.Ids;
@@ -18,6 +19,72 @@ namespace ProjectHero.Authoring.Tests
     public sealed class BattleUnitAuthoringTests
     {
         private const string BattleUnitAssetFolder = "Assets/Resources/BattleUnits/";
+
+        [TestCase("LongSpear", "spear_thrust", 31.25f)]
+        [TestCase("Warhammer", "heavy_smash", 60f)]
+        public void EquippedAttackUsesTheBodyVariantAndMatchesTheActualHit(string weaponAsset, string key, float expectedDamage)
+        {
+            var weapon = Resources.Load<WeaponBattleProfile>("BattleWeapons/" + weaponAsset);
+            var hero = Object.Instantiate(Resources.Load<BattleUnitProfile>("BattleUnits/Player"));
+            var enemy = Object.Instantiate(Resources.Load<BattleUnitProfile>("BattleUnits/Enemy"));
+            try
+            {
+                Assert.That(weapon, Is.Not.Null);
+                hero.MainHand = weapon;
+                hero.Strength = 5;
+                hero.Agility = 3;
+                enemy.HitPoints = 100;
+                var stats = new LegacyUnitStatInputs(10, 10, 10, 10, 0, 0, false);
+                var baseline = BattleDefinitionBuilder.BuildThresholdAdrenalineBattleDefinition(new LegacyBattleUnitSource(stats, stats),
+                    true, System.Array.Empty<GridPoint>(), true, BattleDefinitionBuilder.MainBattleTempo.Action20Move30);
+                Assert.That(baseline.Succeeded, Is.True, string.Join(", ", baseline.ErrorKeys()));
+                var encounterId = baseline.Definition.Encounters.Single().EncounterId;
+                var heroSlot = new BattleUnitScenePlacement { SlotId = LegacyIdMigrationManifest.SlotHero, Profile = hero, Controller = BattleUnitController.Player };
+                var enemySlot = new BattleUnitScenePlacement { SlotId = LegacyIdMigrationManifest.SlotEnemy, Profile = enemy,
+                    Faction = BattleUnitFaction.Monster, Controller = BattleUnitController.EnemyAi };
+                var playerId = new ControllerId(LegacyIdMigrationManifest.ControllerPlayer);
+                var inputs = new BattleRuntimeInputs(23, 0);
+                for (int radius = 1; radius <= 3; radius++)
+                {
+                    hero.CustomVolume = Resources.Load<ProjectHero.Core.Grid.UnitVolume>($"Unit Volume/Radius_{radius}");
+                    enemySlot.Position = new Vector2Int(2 * (radius + 3), 0);
+                    var assembled = BattleDefinitionBuilder.WithAuthoredUnits(baseline.Definition, encounterId,
+                        new[] { heroSlot.Read(), enemySlot.Read() }, replaceRoster: true);
+                    Assert.That(assembled.Succeeded, Is.True, string.Join(", ", assembled.ErrorKeys()));
+                    var definition = assembled.Definition;
+                    var encounter = definition.FindEncounter(encounterId);
+                    var unit = definition.FindUnit(encounter.Slots.Single(slot => slot.SlotId.Value == heroSlot.SlotId).DefinitionId);
+                    var set = definition.FindActionSet(unit.ActionSetId);
+                    var available = set.ActionSpecIds.Select(definition.FindAction).ToArray();
+                    Assert.That(available.Length, Is.EqualTo(5));
+                    var attack = available.Single(spec => spec.Type == ActionType.Attack);
+                    Assert.That(attack.ActionSpecId.Value, Does.StartWith($"action.{key}.equipped."));
+                    var payload = (AttackPayloadSpec)attack.Payload;
+                    string basisId = radius < 3 ? $"action.{key}.radius_{radius}" : $"action.{key}.authored.starter.unit_volume.hex.radius_3";
+                    var basis = (AttackPayloadSpec)definition.FindAction(new ActionSpecId(basisId)).Payload;
+                    Assert.That(payload.Pattern, Is.SameAs(basis.Pattern));
+                    Assert.That(payload.DamageComponents.Single().RawAmount, Is.EqualTo(expectedDamage));
+
+                    var initial = BattleInitializer.BuildInitialState(definition, encounterId, inputs);
+                    using var simulation = ProductionBattleComposition.Create(definition, encounterId, inputs);
+                    var owner = initial.SlotToUnitId[new EncounterSlotId(heroSlot.SlotId)];
+                    var target = initial.SlotToUnitId[new EncounterSlotId(enemySlot.SlotId)];
+                    simulation.Step(0, simulation.CommandIngress.FreezeTick(0));
+                    var ops = new ScheduleEditOperation[] { new AddOrdinaryPlanOperation(1, owner, attack.ActionSpecId,
+                        RequestedStartTick: 2, PrimaryTargetUnitId: target, Facing: GridDirection.East) };
+                    var forecast = simulation.HudPreviewFor(playerId).PreviewSpatialResults(ops);
+                    Assert.That(forecast.RejectionCode, Is.Null);
+                    var hit = forecast.Damage.First(item => item.TargetUnitId == target.Value && !item.IsWallImpact);
+                    long before = simulation.CurrentSnapshot.Units.Single(item => item.UnitId == target.Value).HealthQ10;
+                    Assert.That(simulation.CommandIngress.FindEntry(playerId).Submit(new CommandRequest(1,
+                        new ScheduleEditScope(simulation.ScheduleRevision, simulation.CurrentTurnWindow.WindowId), new ScheduleEditPayload(ops))), Is.Null);
+                    for (long tick = 1; tick <= hit.Tick; tick++) simulation.Step(tick, simulation.CommandIngress.FreezeTick(tick));
+                    long after = simulation.CurrentSnapshot.Units.Single(item => item.UnitId == target.Value).HealthQ10;
+                    Assert.That(before - after, Is.EqualTo(hit.DamageQ10));
+                }
+            }
+            finally { Object.DestroyImmediate(hero); Object.DestroyImmediate(enemy); }
+        }
 
         [Test]
         public void UnitsWithOneSkillSetResolveTheirOwnVolumeVariant()
