@@ -30,6 +30,7 @@ namespace ProjectHero.EditorTools
         [SerializeField] private bool showReferenceVolume = true;
         private ShapeCanvas canvas;
         private Label status;
+        private string statusMessage = "就绪";
         private Label counts;
         private HelpBox validation;
         private ObjectField sourceField;
@@ -113,7 +114,7 @@ namespace ProjectHero.EditorTools
             {
                 if (e.newValue is UnitVolume || e.newValue is AttackPattern) LoadAsset((ScriptableObject)e.newValue);
                 else if (e.newValue != null) Notify("请选择 UnitVolume 或 AttackPattern 资产。");
-                sourceField.SetValueWithoutNotify(source);
+                if (sourceField.value != source) sourceField.SetValueWithoutNotify(source);
             });
             sidebar.Add(sourceField);
             sidebar.Add(new Button(() => LoadAsset(Selection.activeObject as ScriptableObject)) { text = "载入 Project 中选中的资产" });
@@ -148,7 +149,7 @@ namespace ProjectHero.EditorTools
             var showReference = new Toggle("显示单位体积") { value = showReferenceVolume };
             showReference.RegisterValueChangedCallback(e => { showReferenceVolume = e.newValue; Refresh(); });
             referencePanel.Add(showReference);
-            referencePanel.Add(Description("蓝色为单位体积，橙色为技能范围；重叠格保留蓝色描边。两者共用锚点，并同步切换朝向。"));
+            referencePanel.Add(Description("蓝色为单位体积，橙色为技能范围，蓝橙斜纹表示重叠。两者共用锚点，并同步切换朝向。"));
             referenceValidation = new HelpBox("请选择制作此技能范围时对照的单位体积。", HelpBoxMessageType.Info);
             referencePanel.Add(referenceValidation);
 
@@ -195,16 +196,16 @@ namespace ProjectHero.EditorTools
             legend.AddToClassList("canvas-legend");
             workspace.Add(legend);
             workspace.Add(MakeRangeToolbar());
+            status = new Label(statusMessage) { displayTooltipWhenElided = true };
+            status.AddToClassList("status");
             canvas = new ShapeCanvas
             {
                 BeginStroke = () => { if (!CanEdit()) return false; Record("绘制范围"); strokeGroup = Undo.GetCurrentGroup(); return true; },
                 Paint = Paint,
                 EndStroke = () => Undo.CollapseUndoOperations(strokeGroup),
-                Hover = p => Notify(p.HasValue ? $"三角格 {p.Value} · 第 {SpatialShapeRange.RingOf(p.Value)} 圈" : "")
+                Hover = p => status.text = p.HasValue ? $"三角格 {p.Value} · 第 {SpatialShapeRange.RingOf(p.Value)} 圈" : statusMessage
             };
             workspace.Add(canvas);
-            status = new Label("就绪");
-            status.AddToClassList("status");
             root.Add(status);
             Refresh();
             canvas.RegisterCallback<GeometryChangedEvent>(_ => { if (!canvas.HasFitted) canvas.Fit(); });
@@ -292,6 +293,11 @@ namespace ProjectHero.EditorTools
         private void OnUndoRedo()
         {
             draftDirty = true; hasUnsavedChanges = true;
+            RefreshDraftControls();
+        }
+
+        private void RefreshDraftControls()
+        {
             sourceField?.SetValueWithoutNotify(source);
             idField?.SetValueWithoutNotify(configId);
             typeField?.SetValueWithoutNotify(TypeNames[(int)shapeKind]);
@@ -353,7 +359,7 @@ namespace ProjectHero.EditorTools
                 : $"{referenceVolume.name} · 当前朝向 {volumePoints.Count} 格（只读参照）");
             referenceValidation.messageType = referenceError == null ? HelpBoxMessageType.Info : HelpBoxMessageType.Warning;
             legend.text = isAttack
-                ? $"橙色：技能范围   蓝色描边：单位体积{(referenceVolume != null ? " · " + referenceVolume.name : "（未选择）")}{(!showReferenceVolume ? "（已隐藏）" : "") }"
+                ? $"橙色：技能范围   蓝色：单位体积{(referenceVolume != null ? " · " + referenceVolume.name : "（未选择）")}{(!showReferenceVolume ? "（已隐藏）" : "")}   蓝橙斜纹：重叠"
                 : "蓝色：单位体积   黄色：锚点与朝向";
             savePathLabel.text = source == null ? "默认保存目录：\n" + DefaultAssetFolder(shapeKind)
                 : "当前保存位置：\n" + AssetDatabase.GetAssetPath(source);
@@ -362,7 +368,11 @@ namespace ProjectHero.EditorTools
             validation.messageType = error == null ? HelpBoxMessageType.Info : HelpBoxMessageType.Warning;
         }
 
-        private void Notify(string text) { if (status != null) status.text = text; }
+        private void Notify(string text)
+        {
+            statusMessage = text;
+            if (status != null) status.text = text;
+        }
         private bool ConfirmReplace() => !draftDirty || EditorUtility.DisplayDialog("未保存的范围配置", "当前草稿尚未保存，是否放弃并载入新配置？", "放弃草稿", "取消");
 
         private void NewDraft()
@@ -372,6 +382,7 @@ namespace ProjectHero.EditorTools
             source = null; even = MakePreset("圆形", 1); odd = new List<Point>(even);
             configId = shapeKind == SpatialShapeKind.UnitVolume ? "unit_volume.custom" : "pattern.custom";
             direction = 0; draftDirty = true; hasUnsavedChanges = true;
+            statusMessage = "就绪";
             CreateGUI();
         }
 
@@ -406,7 +417,10 @@ namespace ProjectHero.EditorTools
                 if (!string.IsNullOrWhiteSpace(savedId)) configId = savedId;
                 referenceVolume = asset is AttackPattern loadedPattern ? FindPatternVolume(loadedPattern) : (UnitVolume)asset;
                 direction = 0; draftDirty = false; hasUnsavedChanges = false;
-                CreateGUI(); Notify("已载入 " + AssetDatabase.GetAssetPath(asset));
+                // Keep the ObjectField attached so an open picker can send subsequent selections.
+                RefreshDraftControls();
+                canvas?.Fit();
+                Notify("已载入 " + AssetDatabase.GetAssetPath(asset));
             }
             catch (Exception ex) { Notify("载入失败：" + ex.Message); }
         }

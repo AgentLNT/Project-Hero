@@ -23,7 +23,14 @@
 .range-label--boundary { -unity-font-style: bold; }
 .hidden { display: none; }
 .shape-canvas { flex-grow: 1; min-height: 260px; overflow: hidden; background-color: #17212c; }
-.status { padding: 8px; white-space: normal; }
+.status {
+    height: 32px;
+    flex-shrink: 0;
+    padding: 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .sidebar .unity-base-field { flex-direction: column; margin-bottom: 8px; }
 .sidebar .unity-base-field__label { min-width: 0; margin-bottom: 4px; }
 .sidebar Button { margin-top: 3px; margin-bottom: 3px; min-height: 24px; }

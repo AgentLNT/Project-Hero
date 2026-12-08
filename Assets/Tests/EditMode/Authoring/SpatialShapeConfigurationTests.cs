@@ -8,6 +8,7 @@ using ProjectHero.Authoring.Legacy;
 using ProjectHero.Core.Combat;
 using ProjectHero.Core.Grid;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
@@ -59,6 +60,75 @@ namespace ProjectHero.Authoring.Tests
             CollectionAssert.AreEquivalent(ring1.Concat(ring2), SpatialShapeRange.Apply(filled, 2, 0, SpatialShapeRange.Edit.ClearOutside));
             CollectionAssert.AreEquivalent(ring3.Concat(ring4), SpatialShapeRange.Apply(filled, 2, 0, SpatialShapeRange.Edit.ClearInside));
             CollectionAssert.AreEquivalent(ring2, SpatialShapeRange.Apply(empty, 2, 2, SpatialShapeRange.Edit.FillBetween));
+        }
+
+        [UnityTest]
+        public IEnumerator CanvasLayoutStaysFixedWhileHovering()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Opening the shape editor window requires a graphics device.");
+            var editorType = Type.GetType("ProjectHero.EditorTools.SpatialShapeEditorWindow, Assembly-CSharp-Editor", true);
+            var window = (EditorWindow)ScriptableObject.CreateInstance(editorType);
+            try
+            {
+                window.ShowUtility();
+                yield return null;
+                var root = window.rootVisualElement;
+                var canvas = root.Q(className: "shape-canvas");
+                var status = root.Q<Label>(className: "status");
+                var sidebar = root.Q<ScrollView>(className: "sidebar");
+                window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = sidebar.worldBound.center });
+                yield return null;
+                var initialBounds = canvas.worldBound;
+                Assert.That(initialBounds.height, Is.GreaterThan(0));
+
+                window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = initialBounds.center });
+                yield return null;
+                Assert.That(status.text, Does.StartWith("三角格"));
+                Assert.That(canvas.worldBound, Is.EqualTo(initialBounds));
+
+                window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = sidebar.worldBound.center });
+                yield return null;
+                Assert.That(status.text, Is.EqualTo("就绪"));
+                Assert.That(canvas.worldBound, Is.EqualTo(initialBounds));
+            }
+            finally { window.Close(); }
+        }
+
+        [UnityTest]
+        public IEnumerator ExistingAssetFieldHandlesSuccessiveSelections()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Opening the shape editor window requires a graphics device.");
+            var editorType = Type.GetType("ProjectHero.EditorTools.SpatialShapeEditorWindow, Assembly-CSharp-Editor", true);
+            var window = (EditorWindow)ScriptableObject.CreateInstance(editorType);
+            try
+            {
+                window.ShowUtility();
+                yield return null;
+                var root = window.rootVisualElement;
+                var field = root.Query<ObjectField>().ToList().Single(element => element.label == "现有资产");
+                var status = root.Q<Label>(className: "status");
+                var legend = root.Q<Label>(className: "canvas-legend");
+                const string firstVolume = "Assets/Resources/Unit Volume/Radius_1.asset";
+                const string pattern = "Assets/Resources/GeneratedActions/Pattern_Slash_R1_0.asset";
+                const string secondVolume = "Assets/Resources/Unit Volume/Radius_2.asset";
+                foreach (string path in new[] { firstVolume, pattern, secondVolume })
+                {
+                    var asset = AssetDatabase.LoadAssetAtPath<ScriptableObject>(path);
+                    Assert.That(asset, Is.Not.Null, path);
+                    field.value = asset;
+                    Assert.That(field.panel, Is.SameAs(root.panel));
+                    Assert.That(field.value, Is.SameAs(asset));
+                    Assert.That(status.text, Is.EqualTo("已载入 " + path));
+                    Assert.That(legend.text, Does.StartWith(asset is AttackPattern ? "橙色：技能范围" : "蓝色：单位体积"));
+                }
+            }
+            finally
+            {
+                Undo.ClearUndo(window);
+                window.Close();
+            }
         }
 
         [UnityTest]

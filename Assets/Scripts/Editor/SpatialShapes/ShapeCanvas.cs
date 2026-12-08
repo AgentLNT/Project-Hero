@@ -12,6 +12,8 @@ namespace ProjectHero.EditorTools
         private static readonly Color RangeLineColor = new Color32(84, 232, 129, 184);
         private static readonly Color RangeXColor = new Color32(219, 255, 115, 255);
         private static readonly Color RangeYColor = new Color32(99, 255, 212, 255);
+        private static readonly Color ReferenceFillColor = new Color(.2f, .72f, .86f, .55f);
+        private static readonly Vector2 StripeNormal = new Vector2(.7071068f, .7071068f);
         public Func<bool> BeginStroke;
         public Action<TrianglePoint, bool> Paint;
         public Action EndStroke;
@@ -97,13 +99,54 @@ namespace ProjectHero.EditorTools
         }
 
         private Vector2 Position(float x, float y) => Origin + new Vector2(x * .5f, -y * RowHeight) * scale;
-        private void Triangle(Painter2D painter, TrianglePoint point)
+        private static void Triangle(Painter2D painter, Vector2 left, Vector2 right, Vector2 tip)
         {
             painter.BeginPath();
-            painter.MoveTo(Position(point.X - 1f, point.Y));
-            painter.LineTo(Position(point.X + 1f, point.Y));
-            painter.LineTo(Position(point.X, point.Y + (float)point.T));
+            painter.MoveTo(left);
+            painter.LineTo(right);
+            painter.LineTo(tip);
             painter.ClosePath();
+        }
+
+        private void DrawOverlapStripes(Painter2D painter, Vector2 left, Vector2 right, Vector2 tip, Vector2 origin, Color shapeColor)
+        {
+            // Sort the vertices by their projection across the diagonal stripes.
+            bool pointsUp = tip.y < left.y;
+            Vector2 first = pointsUp ? tip : left;
+            Vector2 middle = pointsUp ? left : right;
+            Vector2 last = pointsUp ? right : tip;
+            float split = Vector2.Dot(middle - first, StripeNormal);
+            float extent = Vector2.Dot(last - first, StripeNormal);
+            float stripeWidth = Mathf.Clamp(scale / 8f, 2f, 5f);
+            float period = 2f * stripeWidth;
+            float phase = Mathf.Repeat(Vector2.Dot(first - origin, StripeNormal), period);
+
+            Vector2 PointOnSplitEdge(float offset) => offset < split
+                ? Vector2.Lerp(first, middle, Mathf.InverseLerp(0f, split, offset))
+                : Vector2.Lerp(middle, last, Mathf.InverseLerp(split, extent, offset));
+
+            void FillStripes(Color color, float offset)
+            {
+                painter.BeginPath();
+                for (; offset < extent; offset += period)
+                {
+                    float from = Mathf.Max(0f, offset);
+                    float to = Mathf.Min(extent, offset + stripeWidth);
+                    if (from >= to) continue;
+
+                    painter.MoveTo(Vector2.Lerp(first, last, Mathf.InverseLerp(0f, extent, from)));
+                    painter.LineTo(Vector2.Lerp(first, last, Mathf.InverseLerp(0f, extent, to)));
+                    if (to < extent) painter.LineTo(PointOnSplitEdge(to));
+                    if (from < split && split < to) painter.LineTo(middle);
+                    if (from > 0f) painter.LineTo(PointOnSplitEdge(from));
+                    painter.ClosePath();
+                }
+                painter.fillColor = color;
+                painter.Fill();
+            }
+
+            FillStripes(ReferenceFillColor, -phase);
+            FillStripes(shapeColor, stripeWidth - phase);
         }
 
         private TrianglePoint? Hit(Vector2 local)
@@ -256,19 +299,29 @@ namespace ProjectHero.EditorTools
             {
                 if (!ProjectHero.Logic.Grid.TrianglePoint.IsValid(x, y, t)) continue;
                 var point = new TrianglePoint(x, y, t);
+                bool inShape = selected.Contains(point);
+                bool inReference = reference.Contains(point);
+                bool overlaps = inShape && inReference;
+                Vector2 left = Position(x - 1f, y);
+                Vector2 right = Position(x + 1f, y);
+                Vector2 triangleTip = Position(x, y + (float)t);
+                if (overlaps) DrawOverlapStripes(p, left, right, triangleTip, o, fill);
                 p.lineWidth = .7f; p.strokeColor = new Color(.36f, .46f, .56f, .45f);
-                Triangle(p, point);
-                if (reference.Contains(point)) { p.fillColor = new Color(.2f, .72f, .86f, .55f); p.Fill(); }
-                if (selected.Contains(point)) { p.fillColor = fill; p.Fill(); }
+                Triangle(p, left, right, triangleTip);
+                if (!overlaps && (inShape || inReference))
+                {
+                    p.fillColor = inShape ? fill : ReferenceFillColor;
+                    p.Fill();
+                }
                 p.Stroke();
-                if (reference.Contains(point))
+                if (inReference && !inShape)
                 {
                     p.lineWidth = 2; p.strokeColor = new Color(.3f, .86f, 1f);
-                    Triangle(p, point); p.Stroke();
+                    Triangle(p, left, right, triangleTip); p.Stroke();
                 }
                 if (hovered.HasValue && hovered.Value == point)
                 {
-                    p.lineWidth = 2; p.strokeColor = Color.white; Triangle(p, point); p.Stroke();
+                    p.lineWidth = 2; p.strokeColor = Color.white; Triangle(p, left, right, triangleTip); p.Stroke();
                 }
             }
             if (showRanges) DrawRanges(p);
