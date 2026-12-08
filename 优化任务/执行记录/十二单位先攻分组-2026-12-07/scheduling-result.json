@@ -1,0 +1,1856 @@
+[
+  {
+    "profile": "default",
+    "affinity": 65535,
+    "logicalProcessor": null,
+    "efficiencyClass": null,
+    "capPercent": null,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0025,
+          "p95Ms": 0.0069,
+          "p99Ms": 0.0105,
+          "maxMs": 2.038,
+          "meanMs": 0.004576600000000001,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0104,
+          "p95Ms": 0.0119,
+          "p99Ms": 0.0157,
+          "maxMs": 8.9772,
+          "meanMs": 0.015203700000000122,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1282,
+          "p95Ms": 0.1478,
+          "p99Ms": 0.2187,
+          "maxMs": 1.261,
+          "meanMs": 0.13152350000000013,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0191,
+          "p95Ms": 0.0207,
+          "p99Ms": 0.0268,
+          "maxMs": 0.4281,
+          "meanMs": 0.017772550000000213,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0028,
+          "p95Ms": 0.0033,
+          "p99Ms": 0.0036,
+          "maxMs": 0.4232,
+          "meanMs": 0.003213549999999966,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1365,
+        "p95Ms": 0.1554,
+        "p99Ms": 0.1896,
+        "maxMs": 0.6801,
+        "meanMs": 0.1376439,
+        "over60HzFrame": 0
+      }
+    }
+  },
+  {
+    "profile": "efficient",
+    "affinity": 16,
+    "logicalProcessor": 4,
+    "efficiencyClass": 0,
+    "capPercent": null,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0028,
+          "p95Ms": 0.0073,
+          "p99Ms": 0.0094,
+          "maxMs": 2.5423,
+          "meanMs": 0.005046099999999975,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.009,
+          "p95Ms": 0.0098,
+          "p99Ms": 0.0144,
+          "maxMs": 9.4544,
+          "meanMs": 0.013880250000000005,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1259,
+          "p95Ms": 0.1392,
+          "p99Ms": 0.1448,
+          "maxMs": 0.6395,
+          "meanMs": 0.1272344000000001,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0133,
+          "p95Ms": 0.0185,
+          "p99Ms": 0.0205,
+          "maxMs": 0.5048,
+          "meanMs": 0.01409119999999985,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0022,
+          "p95Ms": 0.0029,
+          "p99Ms": 0.003,
+          "maxMs": 0.42,
+          "meanMs": 0.002663500000000024,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1377,
+        "p95Ms": 0.1564,
+        "p99Ms": 0.1658,
+        "maxMs": 0.6024,
+        "meanMs": 0.13867900000000016,
+        "over60HzFrame": 0
+      }
+    }
+  },
+  {
+    "profile": "capped",
+    "affinity": 16,
+    "logicalProcessor": 4,
+    "efficiencyClass": 0,
+    "capPercent": 2,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0028,
+          "p95Ms": 0.0068,
+          "p99Ms": 0.0078,
+          "maxMs": 6.0964,
+          "meanMs": 0.0068108999999999895,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0091,
+          "p95Ms": 0.0094,
+          "p99Ms": 0.0134,
+          "maxMs": 9.5542,
+          "meanMs": 0.013863999999999961,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1168,
+          "p95Ms": 0.1308,
+          "p99Ms": 0.1422,
+          "maxMs": 398.517,
+          "meanMs": 0.43679540000000033,
+          "over60HzFrame": 2,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0134,
+          "p95Ms": 0.0141,
+          "p99Ms": 0.0156,
+          "maxMs": 0.4717,
+          "meanMs": 0.013811299999999804,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0026,
+          "p95Ms": 0.0033,
+          "p99Ms": 0.0039,
+          "maxMs": 0.4475,
+          "meanMs": 0.0030335499999999812,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1415,
+        "p95Ms": 0.1692,
+        "p99Ms": 0.2455,
+        "maxMs": 405.1298,
+        "meanMs": 0.35032530000000006,
+        "over60HzFrame": 1
+      }
+    }
+  },
+  {
+    "profile": "efficient",
+    "affinity": 16,
+    "logicalProcessor": 4,
+    "efficiencyClass": 0,
+    "capPercent": null,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0027,
+          "p95Ms": 0.0068,
+          "p99Ms": 0.0083,
+          "maxMs": 2.6341,
+          "meanMs": 0.004996499999999984,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0092,
+          "p95Ms": 0.01,
+          "p99Ms": 0.0144,
+          "maxMs": 9.5225,
+          "meanMs": 0.014089549999999848,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1187,
+          "p95Ms": 0.1305,
+          "p99Ms": 0.1372,
+          "maxMs": 0.6402,
+          "meanMs": 0.1195428000000004,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0126,
+          "p95Ms": 0.0135,
+          "p99Ms": 0.0138,
+          "maxMs": 0.4893,
+          "meanMs": 0.012841400000000038,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0023,
+          "p95Ms": 0.0029,
+          "p99Ms": 0.003,
+          "maxMs": 0.3971,
+          "meanMs": 0.002670900000000006,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1345,
+        "p95Ms": 0.1555,
+        "p99Ms": 0.1653,
+        "maxMs": 0.5635,
+        "meanMs": 0.1358740500000002,
+        "over60HzFrame": 0
+      }
+    }
+  },
+  {
+    "profile": "capped",
+    "affinity": 16,
+    "logicalProcessor": 4,
+    "efficiencyClass": 0,
+    "capPercent": 2,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.003,
+          "p95Ms": 0.007,
+          "p99Ms": 0.0094,
+          "maxMs": 6.0149,
+          "meanMs": 0.007027999999999977,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0093,
+          "p95Ms": 0.0101,
+          "p99Ms": 0.0141,
+          "maxMs": 9.2999,
+          "meanMs": 0.014116799999999959,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1183,
+          "p95Ms": 0.1315,
+          "p99Ms": 0.1474,
+          "maxMs": 400.2446,
+          "meanMs": 0.4663746000000001,
+          "over60HzFrame": 2,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0127,
+          "p95Ms": 0.0135,
+          "p99Ms": 0.015,
+          "maxMs": 0.7985,
+          "meanMs": 0.013133800000000076,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0024,
+          "p95Ms": 0.0029,
+          "p99Ms": 0.0031,
+          "maxMs": 0.2547,
+          "meanMs": 0.002594400000000033,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1327,
+        "p95Ms": 0.1557,
+        "p99Ms": 0.1666,
+        "maxMs": 400.2852,
+        "meanMs": 0.3353243500000001,
+        "over60HzFrame": 1
+      }
+    }
+  },
+  {
+    "profile": "default",
+    "affinity": 65535,
+    "logicalProcessor": null,
+    "efficiencyClass": null,
+    "capPercent": null,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0024,
+          "p95Ms": 0.003,
+          "p99Ms": 0.0035,
+          "maxMs": 1.8489,
+          "meanMs": 0.0034615999999999926,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0106,
+          "p95Ms": 0.0121,
+          "p99Ms": 0.0159,
+          "maxMs": 6.5651,
+          "meanMs": 0.014163750000000006,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1288,
+          "p95Ms": 0.1478,
+          "p99Ms": 0.1781,
+          "maxMs": 0.5908,
+          "meanMs": 0.1311108500000002,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0193,
+          "p95Ms": 0.0211,
+          "p99Ms": 0.0304,
+          "maxMs": 0.6861,
+          "meanMs": 0.020031650000000324,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0027,
+          "p95Ms": 0.0032,
+          "p99Ms": 0.0034,
+          "maxMs": 0.2323,
+          "meanMs": 0.002984449999999966,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.137,
+        "p95Ms": 0.1577,
+        "p99Ms": 0.1874,
+        "maxMs": 0.4035,
+        "meanMs": 0.1383150000000002,
+        "over60HzFrame": 0
+      }
+    }
+  },
+  {
+    "profile": "capped",
+    "affinity": 16,
+    "logicalProcessor": 4,
+    "efficiencyClass": 0,
+    "capPercent": 2,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0026,
+          "p95Ms": 0.0034,
+          "p99Ms": 0.0037,
+          "maxMs": 5.6853,
+          "meanMs": 0.005626649999999964,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0094,
+          "p95Ms": 0.0104,
+          "p99Ms": 0.0144,
+          "maxMs": 8.0949,
+          "meanMs": 0.014450050000000044,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.127,
+          "p95Ms": 0.1409,
+          "p99Ms": 0.1497,
+          "maxMs": 391.3745,
+          "meanMs": 0.40818975000000024,
+          "over60HzFrame": 2,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0126,
+          "p95Ms": 0.0134,
+          "p99Ms": 0.0151,
+          "maxMs": 0.5803,
+          "meanMs": 0.01293330000000001,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0023,
+          "p95Ms": 0.003,
+          "p99Ms": 0.0032,
+          "maxMs": 0.4254,
+          "meanMs": 0.002707500000000043,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1351,
+        "p95Ms": 0.1543,
+        "p99Ms": 0.2108,
+        "maxMs": 404.8025,
+        "meanMs": 0.34188385000000004,
+        "over60HzFrame": 1
+      }
+    }
+  },
+  {
+    "profile": "default",
+    "affinity": 65535,
+    "logicalProcessor": null,
+    "efficiencyClass": null,
+    "capPercent": null,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0023,
+          "p95Ms": 0.0027,
+          "p99Ms": 0.0028,
+          "maxMs": 1.8999,
+          "meanMs": 0.003434250000000008,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.0106,
+          "p95Ms": 0.012,
+          "p99Ms": 0.0159,
+          "maxMs": 6.1697,
+          "meanMs": 0.013981749999999946,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1289,
+          "p95Ms": 0.1455,
+          "p99Ms": 0.1772,
+          "maxMs": 0.5338,
+          "meanMs": 0.13157220000000003,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0192,
+          "p95Ms": 0.0217,
+          "p99Ms": 0.0321,
+          "maxMs": 0.4075,
+          "meanMs": 0.018737250000000236,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0028,
+          "p95Ms": 0.0034,
+          "p99Ms": 0.0036,
+          "maxMs": 0.3892,
+          "meanMs": 0.0032565499999999714,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1384,
+        "p95Ms": 0.1572,
+        "p99Ms": 0.1803,
+        "maxMs": 0.52,
+        "meanMs": 0.13913159999999988,
+        "over60HzFrame": 0
+      }
+    }
+  },
+  {
+    "profile": "efficient",
+    "affinity": 16,
+    "logicalProcessor": 4,
+    "efficiencyClass": 0,
+    "capPercent": null,
+    "report": {
+      "radius": 8,
+      "samplesPerCase": 2000,
+      "warmupsPerCase": 500,
+      "exhaustiveChecks": 129,
+      "runtime": "10.0.14",
+      "tieredCompilationEnvironment": "0",
+      "results": [
+        {
+          "name": "四个分离的小组",
+          "candidates": 4,
+          "states": 12,
+          "ordinaryTriples": 4,
+          "cost": 32,
+          "retained": 4,
+          "medianMs": 0.0025,
+          "p95Ms": 0.0031,
+          "p99Ms": 0.0035,
+          "maxMs": 2.356,
+          "meanMs": 0.003785200000000021,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "两排接战",
+          "candidates": 36,
+          "states": 208,
+          "ordinaryTriples": 4,
+          "cost": 64,
+          "retained": 4,
+          "medianMs": 0.009,
+          "p95Ms": 0.0097,
+          "p99Ms": 0.013,
+          "maxMs": 8.0083,
+          "meanMs": 0.013076049999999988,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              7,
+              8
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              5,
+              4,
+              6
+            ]
+          ]
+        },
+        {
+          "name": "全员密集",
+          "candidates": 220,
+          "states": 664,
+          "ordinaryTriples": 4,
+          "cost": 24,
+          "retained": 0,
+          "medianMs": 0.1208,
+          "p95Ms": 0.1283,
+          "p99Ms": 0.1332,
+          "maxMs": 0.6832,
+          "meanMs": 0.12182454999999996,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              2
+            ],
+            [
+              9,
+              10,
+              6
+            ],
+            [
+              3,
+              7,
+              4
+            ],
+            [
+              12,
+              8,
+              11
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定三人",
+          "candidates": 84,
+          "states": 122,
+          "ordinaryTriples": 3,
+          "cost": 20,
+          "retained": 1,
+          "medianMs": 0.0124,
+          "p95Ms": 0.0132,
+          "p99Ms": 0.0144,
+          "maxMs": 0.477,
+          "meanMs": 0.012587649999999917,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              3,
+              2
+            ],
+            [
+              9,
+              5,
+              6
+            ],
+            [
+              12,
+              10,
+              11
+            ],
+            [
+              7,
+              8,
+              4
+            ]
+          ]
+        },
+        {
+          "name": "密集且锁定七人",
+          "candidates": 10,
+          "states": 12,
+          "ordinaryTriples": 1,
+          "cost": 6,
+          "retained": 0,
+          "medianMs": 0.0023,
+          "p95Ms": 0.0032,
+          "p99Ms": 0.0036,
+          "maxMs": 0.4655,
+          "meanMs": 0.0027508000000000033,
+          "over60HzFrame": 0,
+          "orderIds": [
+            [
+              1,
+              5,
+              3,
+              7,
+              2,
+              4,
+              6
+            ],
+            [
+              12,
+              8,
+              11
+            ],
+            [
+              9
+            ],
+            [
+              10
+            ]
+          ]
+        }
+      ],
+      "hoverResult": {
+        "distinctCells": 24,
+        "medianMs": 0.1383,
+        "p95Ms": 0.1615,
+        "p99Ms": 0.1776,
+        "maxMs": 0.9447,
+        "meanMs": 0.14054970000000008,
+        "over60HzFrame": 0
+      }
+    }
+  }
+]
