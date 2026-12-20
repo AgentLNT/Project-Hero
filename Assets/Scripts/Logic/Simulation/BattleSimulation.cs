@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using ProjectHero.Logic.Actions;
 using ProjectHero.Logic.AI;
 using ProjectHero.Logic.Commands;
@@ -149,9 +150,6 @@ namespace ProjectHero.Logic.Simulation
             public UnitStateMachine StateMachine;
             public ForcedDisplacementMotion ForcedMotion;
 
-            /// <summary>本 Tick 内被持续效果写入的生命是否需要重新判定存活（阶段 2/15 统一处理）。</summary>
-            public bool HealthDirty;
-
             UnitId IStatusEffectHost.UnitId => UnitId;
 
             UnitStateMachine IStatusEffectHost.StateMachine => StateMachine;
@@ -161,8 +159,6 @@ namespace ProjectHero.Logic.Simulation
             void IStatusEffectHost.ApplyDamageQ10(int damageQ10)
             {
                 HealthQ10 -= damageQ10;
-                HealthDirty = true;
-
             }
 
             /// <summary>存活视图：<c>IsAlive</c> 由死亡系统唯一改写；生命 &lt;= 0 只是"待处理致死"。</summary>
@@ -344,6 +340,9 @@ namespace ProjectHero.Logic.Simulation
 
         /// <summary>阶段 9 产出的 Dodge 提交报告（提交前快照 + 结果 + 提交后快照；供任务 08 消费）。</summary>
         private DodgeCommitReport _dodgeCommitReport = DodgeCommitReport.Empty(0L);
+        // 只持有本模拟上一次投影，不共享可变网格、计划或预留。
+        private IReadOnlyList<DodgeSpaceUnitEntry> _occupancyEntries = Array.Empty<DodgeSpaceUnitEntry>();
+        private UnitOccupancy[] _occupancyProjection = Array.Empty<UnitOccupancy>();
 
         /// <summary>
         /// 阶段 8 冻结的本 Tick 全局 Intent 队列（任务 08「必须产出」4）。
@@ -451,7 +450,8 @@ namespace ProjectHero.Logic.Simulation
             BattleDefinition definition,
             EncounterDefinitionId encounterId,
             BattleRuntimeInputs runtimeInputs,
-            BattleSimulationAssembly assembly)
+            BattleSimulationAssembly assembly, BattleInitializationResult previewInitialization = null,
+            bool aiFork = false)
         {
             if (definition == null)
                 throw new LogicDefinitionException(SimulationCodes.SIMULATION_DEFINITION_NULL, "definition is null");
@@ -459,8 +459,14 @@ namespace ProjectHero.Logic.Simulation
                 throw new LogicDefinitionException(SimulationCodes.SIMULATION_ASSEMBLY_NULL, "assembly is null");
 
             // 唯一的配置/初始化真相：任务 02B 的 BattleInitializer。
-            BattleInitializationResult initialization =
+            _isHudCopy = previewInitialization != null;
+            BattleInitializationResult initialization = previewInitialization ??
                 BattleInitializer.BuildInitialState(definition, encounterId, runtimeInputs);
+
+            int unitCount = initialization.InitialUnits.Count;
+            _units.Capacity = unitCount;
+            _unitsById.EnsureCapacity(unitCount);
+            _controllerDeclaredUnitIds.EnsureCapacity(unitCount);
 
             _definition = definition;
             _encounterId = initialization.EncounterId;
@@ -533,6 +539,7 @@ namespace ProjectHero.Logic.Simulation
 
             _planFactory = new ActionPlanFactory(definition, _factionResolver, new UnitPlanFactsSource(this), _idGenerator);
             _scheduleEditor = new ScheduleEditor(_scheduleAuthority, _planFactory, _idGenerator, _movementPathCalculator);
+            if (_encounter.FormationRadius > 0) _scheduleEditor.DuelEditAllowed = DuelEditAllowed;
             // 任务 06：排程事务 → 空间整批替换的接缝。显式编辑与系统自动延期因此**共用**
             // 同一个空间求值器与同一次整批提交；失败时两侧都零局部写入。
             _scheduleEditor.MovementSpacePort = _movementAuthority;
@@ -561,7 +568,7 @@ namespace ProjectHero.Logic.Simulation
             //   ③ 并发授权系统（需要窗口管理器做控制权与当前窗口判定）；
             //   ④ 排程窗口权威与终态清理参与者。
             _metaResource = runtimeInputs.InitialMetaResource;
-            _adrenaline = new AdrenalineLedgerRegistry(definition.AdrenalineRules)
+            _adrenaline = new AdrenalineLedgerRegistry(definition.AdrenalineRules, unitCount)
             {
                 ChangedSink = change =>
                 {
@@ -588,12 +595,16 @@ namespace ProjectHero.Logic.Simulation
                     UnitId ownerId = window.OwnerUnitId;
                     int duration = window.DurationTicks;
                     _outbox.Emit(sequence => new TurnWindowOpenedEvent(openedTick, sequence, windowId, ownerId, duration));
+                    if (window.Partner.IsValid)
+                        _outbox.Emit(sequence => new TurnWindowOpenedEvent(openedTick, sequence, windowId, window.Partner, duration));
                 },
                 WindowClosedSink = (window, reason, closedTick) =>
                 {
                     WindowId windowId = window.WindowId;
                     UnitId ownerId = window.OwnerUnitId;
                     _outbox.Emit(sequence => new TurnWindowClosedEvent(closedTick, sequence, windowId, ownerId, reason));
+                    if (window.Partner.IsValid)
+                        _outbox.Emit(sequence => new TurnWindowClosedEvent(closedTick, sequence, windowId, window.Partner, reason));
                 },
                 OwnerCycleResetSink = (unitId, tick) => _adrenaline.BeginOwnWindow(unitId),
                 BeforeCloseInvariantCheck = RequireNoEditablePlanFromClosedWindow,
@@ -751,6 +762,8 @@ namespace ProjectHero.Logic.Simulation
             {
                 PlanCreatedSink = (plan, tick) => { _aiExecutionFeedback?.Created(plan.ActionPlanId.Value); _reactionSystem.EmitPlanCreated(plan, tick); }
             };
+            if (_encounter.FormationRadius > 0)
+                _reactionSystem.CheckReactionAdmission = CheckInitiativeReaction;
             // 兼容面：直接调用 ActionPlanCommandProcessor 的既有装配（任务 05/06 夹具）仍能路由反应，
             // 且路由到**同一个** planner —— 不存在第二份反应载荷解析实现。
             _planCommandProcessor.ReactionCommandHandler =
@@ -761,12 +774,18 @@ namespace ProjectHero.Logic.Simulation
             // 装配方把它们注入 AiControllerLogic 即可让 AI 观察已公开机会与权威计划。
             AiReactionOpportunities = new ReactionOpportunityPort(_reactionSystem, _logicGrid);
             AiActionPlanLookup = new ActionPlanLookupPort(_scheduleAuthority);
-            _aiExecutionFeedback = new AI.AiExecutionFeedback((controller, id) =>
+            // Only private AI forks without observers can omit execution feedback.
+            bool omitFeedback = _isHudCopy && aiFork && assembly.DecisionObservers.Count == 0
+                && assembly.AiRuntimeStates == null;
+            if (!omitFeedback)
             {
-                var plan = _scheduleAuthority.Registry.Find(new ActionPlanId(id));
-                return plan != null && _controllerUnitAuthority.CanControl(controller, plan.OwnerUnitId)
-                    ? ActionPlanSnapshot.From(plan, _factionResolver) : null;
-            });
+                _aiExecutionFeedback = new AI.AiExecutionFeedback((controller, id) =>
+                {
+                    var plan = _scheduleAuthority.Registry.Find(new ActionPlanId(id));
+                    return plan != null && _controllerUnitAuthority.CanControl(controller, plan.OwnerUnitId)
+                        ? ActionPlanSnapshot.From(plan, _factionResolver) : null;
+                });
+            }
 
             // 窗口命令（关窗 / 并发行动激活）走同一条冻结命令批处理路径：
             // 身份来自命令网关绑定的 ControllerId，窗口来自 scope 的 ExpectedWindowId，
@@ -777,7 +796,7 @@ namespace ProjectHero.Logic.Simulation
             // 同一次成功提交还要把 **Remove 掉的计划**经统一终态协调器收口（见下）。
             _planCommandProcessor.CommittedTransactionSink = (result, tick) =>
             {
-                foreach (var id in result.AddedPlanIds) _aiExecutionFeedback.Created(id.Value);
+                foreach (var id in result.AddedPlanIds) _aiExecutionFeedback?.Created(id.Value);
                 EmitPlanCreatedEvents(result, tick);
                 TerminateRemovedPlans(result, tick);
             };
@@ -805,8 +824,8 @@ namespace ProjectHero.Logic.Simulation
 
             _commandProcessor = new BattleCommandProcessor(_commandAuthority)
             {
-                Processing = _aiExecutionFeedback.Begin,
-                Processed = _aiExecutionFeedback.End,
+                Processing = omitFeedback ? null : _aiExecutionFeedback.Begin,
+                Processed = omitFeedback ? null : _aiExecutionFeedback.End,
                 // 三个端口都是按载荷判别分派的适配器：反应载荷不可能被窗口端口二次解释，
                 // 窗口载荷也不可能落进排程端口。前两者绑定**同一个**
                 // ActionPlanCommandProcessor 实例（方法组绑定，因此端口的 Target 就是那个实例），
@@ -833,10 +852,15 @@ namespace ProjectHero.Logic.Simulation
             for (int i = 0; i < initialization.InitialUnits.Count; i++)
             {
                 UnitInitialSnapshot initial = initialization.InitialUnits[i];
+                var unitId = new UnitId(i + 1L);
+                // Preview copies need the initial ledgers to distinguish authored units from spawns.
+                // CopyHudWorld installs their current states and footprints directly.
+                _adrenaline.Register(unitId, initial.AvailableAdrenaline, initial.AdrenalineCycleId);
+                if (_isHudCopy) continue;
                 UnitTraits traits = definition.FindUnit(initial.DefinitionId).Traits;
                 var unit = new UnitRuntimeState
                 {
-                    UnitId = new UnitId(i + 1L),
+                    UnitId = unitId,
                     DefinitionId = initial.DefinitionId,
                     Traits = traits,
                     FactionId = initial.FactionId,
@@ -851,8 +875,6 @@ namespace ProjectHero.Logic.Simulation
                 unit.StateMachine = new UnitStateMachine(unit.UnitId, _outbox);
                 _units.Add(unit);
                 _unitsById[unit.UnitId.Value] = unit;
-                // 任务 07：每单位一份肾上腺素账本；开局 Available 与个人周期号来自权威初始化快照。
-                _adrenaline.Register(unit.UnitId, initial.AvailableAdrenaline, initial.AdrenalineCycleId);
 
                 // 任务 06：把活单位注册进唯一的 <c>LogicGrid</c>（所有活单位默认按体积参与
                 // Occupancy/Reservation，不因 Allied/Neutral/Hostile、Controller 或玩家标志穿透）。
@@ -881,6 +903,7 @@ namespace ProjectHero.Logic.Simulation
             }
             _ingress.RegisterSystemEntry(new ControllerId(SystemControllerId));
 
+            if (_isHudCopy) return;
             _currentSnapshot = BuildSnapshot(0L);
             InitialStateHash = _currentSnapshot.ComputeHash();
             InitialStateHashHex = CanonicalHash.ToHex(InitialStateHash);
@@ -1013,6 +1036,9 @@ namespace ProjectHero.Logic.Simulation
                 _controllerDeclaredUnitIds.Add(union[i].Value);
             }
             _controllerToUnitIds[controllerId] = union.ToArray();
+            _previewControllers?.Clear();
+            _occupancyEntries = Array.Empty<DodgeSpaceUnitEntry>();
+            _occupancyProjection = Array.Empty<UnitOccupancy>();
         }
 
         /// <summary>首个 Step 之前的初始规范化哈希（在创建时冻结，之后不再变化）。</summary>
@@ -1060,7 +1086,9 @@ namespace ProjectHero.Logic.Simulation
         /// 最近一次构建的规范化快照；首个 Step 之前是"初始状态"快照。
         /// 它是只读观察模型，<strong>不能</strong>作为构造或恢复输入。
         /// </summary>
-        public LogicSnapshot CurrentSnapshot => _currentSnapshot;
+        // Only isolated forecasts can defer the complete projection. A public read always
+        // materializes the canonical snapshot, including resources, history and counters.
+        public LogicSnapshot CurrentSnapshot => _currentSnapshot ??= BuildSnapshot(_tick);
 
         /// <summary>缓存的最终快照（战斗结束后由 <c>AlreadyEnded</c> 返回）。</summary>
         public LogicSnapshot FinalSnapshot => _finalSnapshot;
@@ -1385,12 +1413,20 @@ namespace ProjectHero.Logic.Simulation
         /// </summary>
         public StepResult Step(long tick, FrozenCommandBatch externalBatch)
         {
+            var output = AdvanceTick(tick, externalBatch, forecastOnly: false);
+            return new StepResult(output.Status, output.Events, output.Status == StepStatus.AlreadyEnded
+                ? _finalSnapshot : _currentSnapshot);
+        }
+
+        private (StepStatus Status, EventBatch Events) AdvanceTick(long tick, FrozenCommandBatch externalBatch,
+            bool forecastOnly, ForecastInteractionWorkspace workspace = null)
+        {
             if (_disposed)
                 throw new LogicDefinitionException(SimulationCodes.SIMULATION_DISPOSED,
                     "tick=" + tick.ToString(CultureInfo.InvariantCulture));
 
             // 战斗结束后的误调用是稳定空操作：不验证新 Tick、不处理命令、不推进任何计数器。
-            if (_battleEnd.IsEnded) return BuildAlreadyEndedResult();
+            if (_battleEnd.IsEnded) return (StepStatus.AlreadyEnded, EventBatch.Empty(_battleEnd.EndedAtTick));
 
             if (tick != _tick + 1L)
                 throw new LogicDefinitionException(SimulationCodes.STEP_TICK_NOT_CURRENT,
@@ -1398,6 +1434,10 @@ namespace ProjectHero.Logic.Simulation
                     " lastCompletedTick=" + _tick.ToString(CultureInfo.InvariantCulture));
 
             ValidateBatch(tick, externalBatch);
+            if (CurrentTurnWindow?.Partner.IsValid == true)
+                foreach (var fact in externalBatch.Requests)
+                    if (fact.Request.Payload is WindowCommandPayload { WindowKind: WindowCommandKind.CommitDuel })
+                        PrepareDuelCommit(fact.ControllerId, fact.Request);
             _eventTick = tick;
 
             _trace.Begin(tick, _assembly.PhaseTiming != null, _assembly.PhaseTiming?.AllocationReader);
@@ -1427,8 +1467,13 @@ namespace ProjectHero.Logic.Simulation
             // （只读 FactionId / IsCombatEffective 与 VictoryDefinition 的 Allied/Hostile 目标组）。
             //
             _trace.Enter(StepPhase.DeathAndVictory);
+            var formations = _assembly.TurnWindowSchedule as ProductionBattleComposition;
+            var openingDuel = _lethalSources.Count > 0 ? formations?.DuelDueAtOpen(tick) : null;
             ProcessDeaths(tick);
             ConsumeLifecycleCleanup(tick);
+            if (formations != null && formations.Locks.Count > 0)
+                formations.ResolveDeaths(_lethalSources, openingDuel);
+            _lethalSources.Clear();
             string preCommandResult = _assembly.PreCommandVictoryGate != null
                 ? _assembly.PreCommandVictoryGate.EvaluatePreCommandResult()
                 : EvaluateConfiguredResultCode();
@@ -1446,6 +1491,7 @@ namespace ProjectHero.Logic.Simulation
                 // 战斗在命令处理前结束：已冻结的本 Tick 批次必须获得**稳定拒绝码**，
                 // 不得静默丢弃（主方案 3.4.3 的 BATTLE_ENDED_BEFORE_COMMAND_PHASE 分支）。
                 RejectFrozenBatchBeforeCommandPhase(tick);
+                SettleCancelledChallenges();
                 return FinalizeBattleEnd(tick, StepStatus.BattleEnded);
             }
 
@@ -1475,11 +1521,11 @@ namespace ProjectHero.Logic.Simulation
 
             // 9. Dodge 提交前捕获旧格接触，再原子提交到期 Dodge 目的格
             _trace.Enter(StepPhase.LegacyContactCaptureAndDodgeCommit);
-            CaptureLegacyContactsAndCommitDodges(tick);
+            CaptureLegacyContactsAndCommitDodges(tick, forecastOnly, workspace);
 
             // 10. 规范化冲突图与 Resolution
             _trace.Enter(StepPhase.ConflictGraphAndResolution);
-            BuildConflictGraphAndResolve(tick);
+            BuildConflictGraphAndResolve(tick, forecastOnly, workspace);
 
             // 11. 伤害/合力聚合 + 全 Tick 每单位唯一强制位移请求
             _trace.Enter(StepPhase.DamageAggregationAndDisplacementRequests);
@@ -1503,6 +1549,10 @@ namespace ProjectHero.Logic.Simulation
             _trace.Enter(StepPhase.PostDisplacementDeath);
             ProcessDeaths(tick);
             ConsumeLifecycleCleanup(tick);
+            if (_assembly.TurnWindowSchedule is ProductionBattleComposition postDamage && postDamage.Locks.Count > 0)
+                postDamage.ResolveDeaths(_lethalSources);
+            _lethalSources.Clear();
+            SettleCancelledChallenges();
 
             // 16. 再评估胜负
             _trace.Enter(StepPhase.VictoryReevaluation);
@@ -1516,6 +1566,11 @@ namespace ProjectHero.Logic.Simulation
             _trace.Enter(StepPhase.DecisionSnapshotDelivery);
             // 排程编辑和自动延期已经提交。先同步修订号，让计划与版本来自同一状态。
             SyncScheduleRevision();
+            if (CurrentTurnWindow?.Partner.IsValid == true && CurrentTurnWindow.OpenedAtTick == tick)
+            {
+                PlanAiDuels(tick + 1);
+                SyncScheduleRevision();
+            }
             DeliverDecisionSnapshot(tick);
 
             // 19. 只读不变量检查 → 归档 → 增量摘要 → EventBatch 与规范化 Snapshot
@@ -1525,7 +1580,7 @@ namespace ProjectHero.Logic.Simulation
             // 因此设备输入/AI 的默认投递目标（CurrentTick + CommandIngressLeadTicks）
             // 不可能落到一个已经被冻结过的 Tick 上。
             _ingress.AdvanceCurrentTick(tick);
-            return BuildStepResult(tick, StepStatus.Advanced);
+            return CommitStepOutput(tick, StepStatus.Advanced, forecastOnly);
         }
 
         // —— 各阶段实现（未实现者保持显式空实现/小接口占位，阶段本身不被合并）——
@@ -1628,19 +1683,27 @@ namespace ProjectHero.Logic.Simulation
             }
 
             // —— 2. 持续效果推进（到期先移除，不额外触发；遍历中的增删进延迟队列）——
-            _effectHosts.Clear();
-            for (int i = 0; i < _units.Count; i++)
+            if (_isHudCopy && _buffSystem.ActiveCount == 0 && !_buffSystem.HasPendingOperations)
             {
-                if (_units[i].IsAlive) _effectHosts.Add(_units[i]);
+                // Still advance the clock and publish the empty report.
+                _buffSystem.AdvanceOrdered(null, tick);
             }
-            if (_definition.AdrenalineRules.UseHealthThresholds)
+            else
             {
-                _healthBeforeEffects.Clear();
-                foreach (var host in _effectHosts) _healthBeforeEffects.Add(host.HealthQ10);
+                _effectHosts.Clear();
+                for (int i = 0; i < _units.Count; i++)
+                {
+                    if (_units[i].IsAlive) _effectHosts.Add(_units[i]);
+                }
+                if (_definition.AdrenalineRules.UseHealthThresholds)
+                {
+                    _healthBeforeEffects.Clear();
+                    foreach (var host in _effectHosts) _healthBeforeEffects.Add(host.HealthQ10);
+                }
+                _buffSystem.AdvanceOrdered(_effectHosts, tick);
+                for (int i = 0; i < _healthBeforeEffects.Count; i++)
+                    ClaimAdrenalineThresholds((UnitRuntimeState)_effectHosts[i], _healthBeforeEffects[i]);
             }
-            _buffSystem.AdvanceOrdered(_effectHosts, tick);
-            for (int i = 0; i < _healthBeforeEffects.Count; i++)
-                ClaimAdrenalineThresholds((UnitRuntimeState)_effectHosts[i], _healthBeforeEffects[i]);
 
             // —— 3. 扩展点声明的显式转换 / 生命写入 / 新效果 ——
             IReadOnlyList<UnitStateAdvanceRequest> requests = _assembly.UnitStateAdvance.AdvanceOrdered(view, tick);
@@ -1664,7 +1727,6 @@ namespace ProjectHero.Logic.Simulation
                 {
                     int before = unit.HealthQ10;
                     unit.HealthQ10 = request.SetHealthQ10.Value;
-                    unit.HealthDirty = true;
                     if (_definition.AdrenalineRules.UseHealthThresholds)
                         ClaimAdrenalineThresholds(unit, before);
                 }
@@ -1741,10 +1803,10 @@ namespace ProjectHero.Logic.Simulation
                     sawHostile = true;
                     if (unit.IsCombatEffective) hostileEffective = true;
                 }
+                if (alliedEffective && hostileEffective) return null;
             }
 
             if (!sawAllied || !sawHostile) return null;
-            if (alliedEffective && hostileEffective) return null;
 
             // 双方同 Tick 全部失去战斗有效 ⇒ 配置的 Draw（不得用 if 顺序偶然判成胜/败）。
             if (!alliedEffective && !hostileEffective) return rule.DrawResultCode;
@@ -1769,7 +1831,7 @@ namespace ProjectHero.Logic.Simulation
         /// </summary>
         private void ProcessDeaths(long tick)
         {
-            if (_units.Count == 0) return;
+            if (!_units.Exists(unit => unit.IsKillable)) return;
 
             var ordered = new List<UnitRuntimeState>(_units);
             ordered.Sort((a, b) => a.UnitId.Value.CompareTo(b.UnitId.Value));
@@ -1786,7 +1848,6 @@ namespace ProjectHero.Logic.Simulation
                 // 存活视图：死亡系统是唯一改写点。
                 unit.IsAlive = false;
                 unit.DeathProcessed = true;
-                unit.HealthDirty = false;
                 _lastFinalFootprintRemovals.Add(unitId);
 
                 // 终态 Dead：经统一转换入口，因此与显式/自动转换共享同一套判定与事件形状。
@@ -2052,7 +2113,7 @@ namespace ProjectHero.Logic.Simulation
                     _logicGrid.SetPendingDestination(candidate.OwnerUnitId, candidate.Destination);
             }
 
-            var context = new ActionStartGateContext(
+            var context = due.Count == 0 ? default : new ActionStartGateContext(
                 tick,
                 BlockingUntilTickOf,
                 IsUnitAlive,
@@ -2332,6 +2393,12 @@ namespace ProjectHero.Logic.Simulation
 
             switch (payload.WindowKind)
             {
+                case WindowCommandKind.Challenge:
+                case WindowCommandKind.ForceFormation:
+                    return _assembly.TurnWindowSchedule is ProductionBattleComposition formations
+                        ? formations.LockFormation(payload, scope.ExpectedWindowId) : "FORMATION_UNAVAILABLE";
+                case WindowCommandKind.CommitDuel:
+                    return CommitDuelFromCommand(payload, scope.ExpectedWindowId, envelope.ControllerId, tick);
                 case (WindowCommandKind)0:
                     // R1：窗口不能被主动结束；数值 0 保留不复用，旧回放或越权生产者在这里稳定拒绝。
                     return TurnWindowCodes.WINDOW_CLOSE_NOT_PERMITTED;
@@ -2360,8 +2427,8 @@ namespace ProjectHero.Logic.Simulation
         private List<ActionPlan> CollectDueEditablePlans(long tick)
         {
             var due = new List<ActionPlan>();
-            var lanes = new List<ActorLane>(_scheduleAuthority.Lanes);
-            lanes.Sort((a, b) => a.UnitId.Value.CompareTo(b.UnitId.Value));
+            // The total order below already includes the owner, regardless of lane order.
+            var lanes = _scheduleAuthority.Lanes;
             for (int i = 0; i < lanes.Count; i++)
             {
                 IReadOnlyList<ActionPlan> plans = lanes[i].Plans;
@@ -2546,15 +2613,34 @@ namespace ProjectHero.Logic.Simulation
         /// 本阶段<strong>不</strong>把攻击标为 Dodged：接触复核由任务 08 用同一批冻结 Intent
         /// 建立旧/新接触并集完成。
         /// </summary>
-        private void CaptureLegacyContactsAndCommitDodges(long tick)
+        private void CaptureLegacyContactsAndCommitDodges(long tick, bool forecastOnly,
+            ForecastInteractionWorkspace workspace)
         {
+            // The private forecast output has no space report consumer on an empty tick.
+            // Keep the grid synchronization and the controller audit in the next phase.
+            if (forecastOnly && _assembly.UseEmptyInteractionFastPath && _intentQueue.Count == 0)
+            {
+                _dodgeCommitReport = DodgeCommitReport.Empty(tick);
+                SyncGridLogicalPositions();
+                return;
+            }
+
             // 1. 统一只读空间快照（任何 Dodge 提交之前）。任务 08 稍后用它与冻结 Intent 建立旧接触。
             DodgeSpaceSnapshot before = _dodgeRelocation.CaptureSpaceSnapshot(tick);
+            // A dodge needs contact with an attack intent. An open reservation alone cannot trigger it.
+            if (_isHudCopy && _assembly.UseEmptyInteractionFastPath
+                && (_intentQueue.Count == 0 || before.DodgeReservations.Count == 0))
+            {
+                _dodgeCommitReport = new DodgeCommitReport(tick, before, Array.Empty<DodgeCommitResult>(), before);
+                SyncGridLogicalPositions();
+                return;
+            }
 
             // 2. 全部到期预留，按 (SourceImpactTick, Destination.X, Destination.Y, CommandSequence, OpportunityId) 升序。
+            var oldOccupancy = BuildOccupancy(before);
             var oldInput = new ConflictGraphInput(tick, _intentQueue.Intents, BuildInteractionPlanFacts(),
-                BuildOccupancy(before), BuildOccupancy(before), _factionResolver);
-            var oldResult = ConflictGraphBuilder.TryBuild(oldInput, out ConflictGraph oldGraph);
+                oldOccupancy, oldOccupancy, _factionResolver);
+            var oldResult = ConflictGraphBuilder.TryBuild(oldInput, out ConflictGraph oldGraph, workspace);
             IReadOnlyList<ActionPlanId> triggering = oldResult.Succeeded
                 ? DefenseContactDetector.Detect(oldGraph, ActionType.Dodge, BuildPlanSpecEntries(), _definition)
                 : Array.Empty<ActionPlanId>();
@@ -2637,19 +2723,25 @@ namespace ProjectHero.Logic.Simulation
         /// <see cref="ConflictGraphBuilder.TryBuild"/> 的失败结果被保留在只读字段上，
         /// 供后续 Resolution 步骤按"整组失败、不丢边不拆组"的口径处理。
         /// </summary>
-        private void BuildConflictGraphAndResolve(long tick)
+        private void BuildConflictGraphAndResolve(long tick, bool forecastOnly,
+            ForecastInteractionWorkspace workspace)
         {
             _conflictGraph = null;
             _conflictGraphError = null;
             _stagedResolution = StagedConflictResolution.Empty(tick);
             _conflictGroupKeyByPlan = new Dictionary<long, long>();
 
-            // With no intents, Dodge results or defense plans there is no eligible interaction.
-            // Active Block/Guard/Dodge plans always keep the full path and their semantic events.
-            if (_assembly.UseEmptyInteractionFastPath && !_scheduleAuthority.Registry.HasDefensePlans
+            // Isolated previews need no contact graph for an untriggered defense. Live battles
+            // retain the full diagnostic path whenever a defense plan is present.
+            if (_assembly.UseEmptyInteractionFastPath && (_isHudCopy || !_scheduleAuthority.Registry.HasDefensePlans)
                 && (_intentQueue?.Count ?? 0) == 0 && _dodgeCommitReport.Results.Count == 0)
             {
-                foreach (var entry in _dodgeCommitReport.Before.Units) ControllerOf(entry.UnitId);
+                if (forecastOnly)
+                {
+                    foreach (var unit in _units)
+                        if (_logicGrid.Contains(unit.UnitId)) ControllerOf(unit.UnitId);
+                }
+                else foreach (var entry in _dodgeCommitReport.Before.Units) ControllerOf(entry.UnitId);
                 _conflictGraph = ConflictGraph.Empty(tick);
                 _stagedResolution = _stagedResolution with { Graph = _conflictGraph };
                 return;
@@ -2657,7 +2749,8 @@ namespace ProjectHero.Logic.Simulation
 
             IReadOnlyList<InteractionPlanFacts> planFacts = BuildInteractionPlanFacts();
             IReadOnlyList<UnitOccupancy> unitsBefore = BuildOccupancy(_dodgeCommitReport.Before);
-            IReadOnlyList<UnitOccupancy> unitsAfter = BuildOccupancy(_dodgeCommitReport.After);
+            IReadOnlyList<UnitOccupancy> unitsAfter = ReferenceEquals(_dodgeCommitReport.Before, _dodgeCommitReport.After)
+                ? unitsBefore : BuildOccupancy(_dodgeCommitReport.After);
 
             var input = new ConflictGraphInput(
                 tick,
@@ -2667,7 +2760,7 @@ namespace ProjectHero.Logic.Simulation
                 unitsAfter,
                 _factionResolver);
 
-            ConflictGraphBuildResult result = ConflictGraphBuilder.TryBuild(input, out ConflictGraph graph);
+            ConflictGraphBuildResult result = ConflictGraphBuilder.TryBuild(input, out ConflictGraph graph, workspace);
             if (!result.Succeeded)
             {
                 // 冻结口径：整组失败（不丢边、不拆组、不截断目标）。失败码继续可观察，
@@ -2677,7 +2770,7 @@ namespace ProjectHero.Logic.Simulation
                     null, result.ErrorCode, result.FailingGroupKey,
                     planFacts, unitsBefore, unitsAfter, _dodgeCommitReport,
                     BuildUnitSnapshots(), _definition.Units, BuildPlanSpecEntries(),
-                    BuildBlockPayloadEntries(), BuildGuardPayloadEntries(), BuildClashQuota()));
+                    BuildBlockPayloadEntries(), BuildGuardPayloadEntries(), BuildClashQuota()), workspace);
                 return;
             }
 
@@ -2701,7 +2794,7 @@ namespace ProjectHero.Logic.Simulation
                 BuildBlockPayloadEntries(), BuildGuardPayloadEntries(), BuildClashQuota())
             {
                 ScalarImpact = _definition.Rules.ScalarImpact
-            });
+            }, workspace);
 
             // 计划 → 冲突组键的只读投影：图在构图后**不再变更**，因此这份投影在本 Tick
             // 剩余阶段（11/13/14）里恒等于构图结果；语义事件与位移请求都取它。
@@ -3188,28 +3281,33 @@ namespace ProjectHero.Logic.Simulation
         /// </summary>
         private IReadOnlyList<UnitOccupancy> BuildOccupancy(DodgeSpaceSnapshot snapshot)
         {
-            if (snapshot == null || snapshot.Units == null || snapshot.Units.Count == 0)
-            {
-                return Array.Empty<UnitOccupancy>();
-            }
+            var entries = snapshot?.Units;
+            if (entries == null || entries.Count == 0) return Array.Empty<UnitOccupancy>();
 
-            var entries = new List<DodgeSpaceUnitEntry>(snapshot.Units.Count);
-            for (int i = 0; i < snapshot.Units.Count; i++)
-            {
-                DodgeSpaceUnitEntry entry = snapshot.Units[i];
-                if (entry == null || !entry.UnitId.IsValid) continue;
-                entries.Add(entry);
-            }
-            entries.Sort((a, b) => a.UnitId.Value.CompareTo(b.UnitId.Value));
+            // 仅在控制者本身允许缓存的副本中省略审计。绑定变更时两份缓存同时失效。
+            bool same = ReferenceEquals(entries, _occupancyEntries);
+            if (same && _isHudCopy && _dynamicSpawns.Count == 0) return _occupancyProjection;
 
-            var occupancy = new List<UnitOccupancy>(entries.Count);
+            // CaptureSpaceSnapshot 已按注册单位升序冻结，换位只替换变化的条目。
+            // 不覆写上一份数组，最终构图仍需看到提交前的覆盖关系。
+            var projection = same ? _occupancyProjection : new UnitOccupancy[entries.Count];
             for (int i = 0; i < entries.Count; i++)
             {
-                DodgeSpaceUnitEntry entry = entries[i];
-                occupancy.Add(new UnitOccupancy(
-                    entry.UnitId, entry.Triangles, ControllerOf(entry.UnitId)));
+                var entry = entries[i];
+                var controller = ControllerOf(entry.UnitId);
+                if (i < _occupancyEntries.Count && ReferenceEquals(entry, _occupancyEntries[i])
+                    && _occupancyProjection[i].ControllerId == controller)
+                {
+                    if (!same) projection[i] = _occupancyProjection[i];
+                    continue;
+                }
+                if (ReferenceEquals(projection, _occupancyProjection))
+                    projection = (UnitOccupancy[])_occupancyProjection.Clone();
+                projection[i] = new UnitOccupancy(entry.UnitId, entry.Triangles, controller);
             }
-            return occupancy;
+            _occupancyEntries = entries;
+            _occupancyProjection = projection;
+            return projection;
         }
 
         /// <summary>
@@ -3235,6 +3333,20 @@ namespace ProjectHero.Logic.Simulation
         /// </list>
         /// </summary>
         private ControllerId ControllerOf(UnitId unitId)
+        {
+            if (!_isHudCopy || _dynamicSpawns.Count != 0) return ResolveController(unitId);
+            _previewControllers ??= new Dictionary<UnitId, ControllerId>(_units.Count);
+            if (!_previewControllers.TryGetValue(unitId, out var controller))
+            {
+                controller = ResolveController(unitId);
+                _previewControllers.Add(unitId, controller);
+            }
+            return controller;
+        }
+
+        private Dictionary<UnitId, ControllerId> _previewControllers;
+
+        private ControllerId ResolveController(UnitId unitId)
         {
             ControllerId found = default;
             bool any = false;
@@ -3280,6 +3392,7 @@ namespace ProjectHero.Logic.Simulation
                 _assembly.UseEmptyInteractionFastPath && !_definition.AdrenalineRules.UseCombatValuesV05
                     && !_definition.AdrenalineRules.UseHealthThresholds
                     && _resolutionCommit is ConflictGroupResolutionCommitSystem ? Array.Empty<UnitSnapshot>() : BuildUnitSnapshots());
+            RecordLethalContacts(tick);
 
             IReadOnlyList<ForcedDisplacementRequest> requests =
                 _displacementRequestBuilder.BuildOrdered(tick,
@@ -3674,14 +3787,17 @@ namespace ProjectHero.Logic.Simulation
         {
             TurnWindow window = _windowManager.CurrentWindow;
             if (window == null) return null;
-            return _controllerUnitAuthority.CanControl(controllerId, window.OwnerUnitId)
+            if (window.Partner.IsValid && IsUnitAlive(window.Partner) && _controllerUnitAuthority.CanControl(controllerId, window.Partner))
+                return ToWindowSnapshot(window) with { OwnerUnitId = window.Partner.Value, Partner = window.OwnerUnitId.Value,
+                    OwnerSealed = window.PartnerSealed, PartnerSealed = window.OwnerSealed };
+            return (!window.Partner.IsValid || IsUnitAlive(window.OwnerUnitId)) && _controllerUnitAuthority.CanControl(controllerId, window.OwnerUnitId)
                 ? ToWindowSnapshot(window)
                 : null;
         }
 
         // —— 唯一终态清理（幂等、固定顺序，不建第二套计划清理路径）——
 
-        private StepResult FinalizeBattleEnd(long tick, StepStatus status)
+        private (StepStatus, EventBatch) FinalizeBattleEnd(long tick, StepStatus status)
         {
             string resultCode = _resolvedResultCode ?? BattleResultCodes.Stopped;
             _resolvedResultCode = null;
@@ -3728,8 +3844,8 @@ namespace ProjectHero.Logic.Simulation
             // 入口的当前 Tick 必须同步前进，此后新命令一律在入口以 BATTLE_ALREADY_ENDED 稳定拒绝。
             _ingress.AdvanceCurrentTick(tick);
             SyncScheduleRevision();
-            StepResult result = BuildStepResult(tick, status);
-            _finalSnapshot = result.Snapshot;
+            var result = CommitStepOutput(tick, status, forecastOnly: false);
+            _finalSnapshot = _currentSnapshot;
             return result;
         }
 
@@ -3741,10 +3857,7 @@ namespace ProjectHero.Logic.Simulation
             return total;
         }
 
-        private StepResult BuildAlreadyEndedResult()
-            => new StepResult(StepStatus.AlreadyEnded, EventBatch.Empty(_battleEnd.EndedAtTick), _finalSnapshot);
-
-        private StepResult BuildStepResult(long tick, StepStatus status)
+        private (StepStatus, EventBatch) CommitStepOutput(long tick, StepStatus status, bool forecastOnly)
         {
             // 1. 只读不变量检查（显式装配、顺序固定、不得修改状态、不得发射玩法事件）。
             IReadOnlyList<IStepInvariantCheck> checks = _assembly.InvariantChecks;
@@ -3769,28 +3882,27 @@ namespace ProjectHero.Logic.Simulation
             _terminalCoordinator.EndTick(tick);
 
             // 2. 清理与只读检查完成之后，仅归档本 Tick 新冻结的增量候选。
-            ArchiveFinalizedCandidates(tick);
+            ArchiveFinalizedCandidates(tick, forecastOnly && _isHudCopy);
 
             // 3. 事件在 Tick 全部提交后一次性可见。
             EventBatch eventBatch = _outbox.Flush(tick);
 
             // 4. 完整活动状态 + HistorySummary；不复制已归档明细。
-            LogicSnapshot snapshot = BuildSnapshot(tick);
-            _currentSnapshot = snapshot;
+            _currentSnapshot = forecastOnly ? null : BuildSnapshot(tick);
 
             // 5. 可选的阶段计时采样（纯诊断，不参与逻辑与哈希）。
             _assembly.PhaseTiming?.RecordTick(_trace, _trace.EndTimestamp(), _assembly.PhaseTiming.AllocationReader());
-            return new StepResult(status, eventBatch, snapshot);
+            return (status, eventBatch);
         }
 
-        private void ArchiveFinalizedCandidates(long tick)
+        private void ArchiveFinalizedCandidates(long tick, bool deferEncoding)
         {
             // 阶段 19 的归档候选来源 = 装配里显式给出的来源 + 任务 05 的终态计划来源。
             // 两者共享<strong>同一个</strong>HistoryArchive 与同一份封条契约；
             // 无新增终态时本来源返回空列表 ⇒ 归档器不读取、不复制、不哈希任何旧记录。
-            IReadOnlyList<HistoryArchiveCandidate> fromTimeline = _terminalArchiveSource.CollectOrdered(tick);
+            IReadOnlyList<HistoryArchiveCandidate> fromTimeline = _terminalArchiveSource.CollectOrdered(tick, deferEncoding);
             IReadOnlyList<HistoryArchiveCandidate> fromWindows = _windowManager.CollectFrozenLedgerCandidates(tick);
-            IReadOnlyList<HistoryArchiveCandidate> fromReactions = _reactionSystem.CollectFrozenBindingCandidates(tick);
+            IReadOnlyList<HistoryArchiveCandidate> fromReactions = _reactionSystem.CollectFrozenBindingCandidates(tick, deferEncoding);
 
             IReadOnlyList<IHistoryArchiveCandidateSource> sources = _assembly.ArchiveCandidateSources;
             if (sources.Count == 0 && fromTimeline.Count == 0 && fromWindows.Count == 0 && fromReactions.Count == 0)
@@ -3817,7 +3929,7 @@ namespace ProjectHero.Logic.Simulation
                 if (fromTimeline[i] != null) candidates.Add(fromTimeline[i]);
             }
 
-            _history.AppendFinalizedOrdered(tick, candidates);
+            _history.AppendFinalizedOrdered(tick, candidates, deferEncoding);
         }
 
         /// <summary>
@@ -4085,6 +4197,9 @@ namespace ProjectHero.Logic.Simulation
                 _windowManager.LastClosedWindowId,
                 windows.AsReadOnly(), _windowManager.LastClosedOwnerUnitId.Value, _windowManager.LastClosedAtTick,
                 _windowManager.FrozenWindowCount, _windowManager.CaptureFutureSchedule());
+            if (_assembly.TurnWindowSchedule is ProductionBattleComposition production && production.Round != null)
+                windowManager = windowManager with { Round = production.Round, NextRoundMember = production.NextMember,
+                    FormationLocks = Array.AsReadOnly(production.Locks.ToArray()) };
 
             // 任务 08 快照契约：快照取"本 Tick 冻结后的队列"（阶段 8 的 _intentQueue）与
             // "本 Tick 的构图产物"（阶段 10 的 _conflictGraph），二者都是**只读入口**的投影，

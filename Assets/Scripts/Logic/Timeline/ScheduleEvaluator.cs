@@ -155,6 +155,14 @@ namespace ProjectHero.Logic.Timeline
             IReadOnlyList<ScheduleOperationIntent> intents, IReadOnlyList<UnitId> affectedLaneUnits,
             IReadOnlyList<ActionPlan> removedPlans = null)
         {
+            LogicGridMovementPathCalculator.LastPath last = default;
+            return Evaluate(intents, affectedLaneUnits, removedPlans, ref last);
+        }
+
+        internal ScheduleEvaluationResult Evaluate(
+            IReadOnlyList<ScheduleOperationIntent> intents, IReadOnlyList<UnitId> affectedLaneUnits,
+            IReadOnlyList<ActionPlan> removedPlans, ref LogicGridMovementPathCalculator.LastPath last)
+        {
             if (intents == null) intents = Array.Empty<ScheduleOperationIntent>();
 
             // 空意图只有在"确实有受影响 Lane"时才是合法的：Remove-only 事务没有任何意图，
@@ -304,7 +312,7 @@ namespace ProjectHero.Logic.Timeline
             if (PathCalculator is LogicGridMovementPathCalculator gridCalculator)
             {
                 string pathError = EvaluateMovementChains(gridCalculator, lanes, workingByLane, desired, pinnedPlanIds,
-                    dependencyFloor, previousStart, previousEnd, finalStart, finalEnd, laneOrderings, affected, pathProjections);
+                    dependencyFloor, previousStart, previousEnd, finalStart, finalEnd, laneOrderings, affected, pathProjections, ref last);
                 if (pathError != null) return ScheduleEvaluationResult.Rejected(pathError);
                 closureCount = affected.Count;
             }
@@ -360,7 +368,7 @@ namespace ProjectHero.Logic.Timeline
             Dictionary<long, long> floors, Dictionary<long, long> previousStart, Dictionary<long, long> previousEnd,
             Dictionary<long, long> finalStart, Dictionary<long, long> finalEnd,
             Dictionary<long, IReadOnlyList<ActionPlan>> orderings, HashSet<long> affected,
-            Dictionary<long, MovementPathProjection> paths)
+            Dictionary<long, MovementPathProjection> paths, ref LogicGridMovementPathCalculator.LastPath last)
         {
             var copies = new Dictionary<long, List<ActionPlan>>();
             var originals = new Dictionary<long, ActionPlan>();
@@ -399,7 +407,7 @@ namespace ProjectHero.Logic.Timeline
                     {
                         long id = plan.ActionPlanId.Value;
                         if (!plan.IsEditable || !plan.IsOrdinaryMove || !affected.Contains(id)) continue;
-                        var path = calculator.FindPathFor(plan, finalStart[id], ordering);
+                        var path = calculator.FindPathFor(plan, finalStart[id], ordering, ref last);
                         if (!path.Succeeded) return path.FailureCode;
                         changed |= path.PathWeightUnits != plan.ResolvedPathWeightUnits;
                         plan.SetPathProjection(path.EdgeCount, path.PathWeightUnits);

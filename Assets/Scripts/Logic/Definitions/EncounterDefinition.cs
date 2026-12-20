@@ -115,6 +115,7 @@ namespace ProjectHero.Logic.Definitions
     {
         public IReadOnlyList<GridPoint> StaticWalls { get; init; }
         public bool UseTriangleOccupancy { get; init; }
+        public int FormationRadius { get; init; }
 
         public void WriteHashComponents(CanonicalHashWriter writer)
         {
@@ -142,7 +143,8 @@ namespace ProjectHero.Logic.Definitions
             {
                 writer.Write("encounter.turn_window_duration_ticks", TurnSubmission.WindowDurationTicks);
                 writer.Write("encounter.concurrent_hero_slot", TurnSubmission.ConcurrentHeroSlot.Value);
-                writer.Write("encounter.turn_order", "player-first-action-speed-desc-unit-id-v1");
+                writer.Write("encounter.turn_order", FormationRadius > 0 ? "round-initiative-v1" : "player-first-action-speed-desc-unit-id-v1");
+                if (FormationRadius > 0) writer.Write("encounter.formation_radius", FormationRadius);
             }
             GridBoundary.WriteHashComponents(writer);
 

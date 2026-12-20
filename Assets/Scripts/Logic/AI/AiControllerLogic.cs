@@ -36,6 +36,8 @@ namespace ProjectHero.Logic.AI
     public sealed class AiControllerLogic : IDecisionObserver, IAiRuntimeStateSource
     {
         public const int MaximumDiagnosticDecisions = 512;
+        /// <summary>Set before stepping a diagnostic battle to retain every losing attack and reply.</summary>
+        public bool FullDefenseDiagnostics { get; set; }
         private readonly ulong _battleSeed;
         private readonly List<string> _registrationOrder = new List<string>(4);
         private readonly Dictionary<string, AiRuntimeState> _states =
@@ -198,14 +200,14 @@ namespace ProjectHero.Logic.AI
                 CommandIngressEntry entry = ingress.FindEntry(new ControllerId(key));
                 if (entry == null) continue;
 
-                AiDecisionContext context = BuildContext(snapshot, new ControllerId(key));
+                AiDecisionContext context = BuildContext(snapshot, new ControllerId(key), !FullDefenseDiagnostics);
                 AiDecision decision = _executions[key] == AiExecutionKind.UtilityBehaviorTree
                     ? AiBehaviorTree.Tick(context, _battleSeed, _policies[key], state.Behavior, _feedback, entry.NextProducerOrdinal)
                     : _policies[key] == AiPolicyKind.Legacy
                     ? AiDecisionFunction.Decide(context, _battleSeed)
                     : AiTacticalPolicy.Decide(context, _battleSeed, _policies[key]);
 
-                if (decision.HasSelection)
+                if (decision.HasSelection && !(snapshot.OwnWindow?.Partner > 0 && decision.Selected.Scope is ScheduleEditScope))
                 {
                     CommandIngressRejection rejection = entry.SubmitAtDefaultTick(
                         decision.Selected.Scope, decision.Selected.Payload);
@@ -288,9 +290,13 @@ namespace ProjectHero.Logic.AI
         /// <paramref name="snapshot"/>（已按 Controller 过滤）与只读端口，<strong>不</strong>触碰权威写入面。
         /// </summary>
         public AiDecisionContext BuildContext(DecisionSnapshot snapshot, ControllerId controllerId)
+            => BuildContext(snapshot, controllerId, pruneDominatedAttacks: false);
+
+        private AiDecisionContext BuildContext(DecisionSnapshot snapshot, ControllerId controllerId, bool pruneDominatedAttacks)
             => AiDecisionContextFactory.Build(
                 snapshot, controllerId, _opportunities, _planLookup, _pathCalculator) with
                 { NormalPreview = _normalPreview, ForecastFactory = _forecastFactory,
+                    PruneDominatedAttacks = pruneDominatedAttacks,
                     SamplingMemory = _states.TryGetValue(controllerId.Value ?? "", out var state) ? state.SamplingMemory : null,
                     ForecastSettings = _forecastSettings.TryGetValue(controllerId.Value ?? "", out var settings) ? settings : null };
 

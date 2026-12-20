@@ -36,8 +36,19 @@ namespace ProjectHero.Logic.Grid
             /// <summary>任务 02B 的规范 12 向体积表；<c>null</c> = 未绑定（单格占位过渡形态）。</summary>
             public IReadOnlyList<DirectionalTriangleSet> Directions;
 
-            public IReadOnlyList<TrianglePoint> Triangles;
-            public IReadOnlyList<GridPoint> Cells;
+            // Registered footprints may be shared by live and forecast grids. Wrap the
+            // owned storage once so callers cannot cast the read port back to a mutable list.
+            private IReadOnlyList<TrianglePoint> _triangles;
+            private IReadOnlyList<GridPoint> _cells;
+            public IReadOnlyList<TrianglePoint> Triangles { get => _triangles; set => _triangles = ReadOnly(value); }
+            public IReadOnlyList<GridPoint> Cells { get => _cells; set => _cells = ReadOnly(value); }
+
+            internal static IReadOnlyList<T> ReadOnly<T>(IReadOnlyList<T> values)
+            {
+                if (values is List<T> list) return list.AsReadOnly();
+                if (values is T[] array && array.Length != 0) return Array.AsReadOnly(array);
+                return values;
+            }
 
             /// <summary>该单位下一次移动的目的格（Editable Move 登记；null = 无）。</summary>
             public GridPoint? PendingDestination;
@@ -50,8 +61,8 @@ namespace ProjectHero.Logic.Grid
         private readonly Dictionary<long, UnitRow> _rows = new Dictionary<long, UnitRow>();
         private readonly List<long> _unitIds = new List<long>();
 
-        private readonly Dictionary<GridPoint, long> _cellOwner = new Dictionary<GridPoint, long>();
-        private readonly Dictionary<TrianglePoint, long> _triangleOwner = new Dictionary<TrianglePoint, long>();
+        private Dictionary<GridPoint, long> _cellOwner = new Dictionary<GridPoint, long>();
+        private Dictionary<TrianglePoint, long> _triangleOwner = new Dictionary<TrianglePoint, long>();
 
         private readonly Dictionary<ReservationKey, Reservation> _reservations = new Dictionary<ReservationKey, Reservation>();
 
@@ -93,19 +104,37 @@ namespace ProjectHero.Logic.Grid
         public GridBoundaryDefinition Boundary => _boundary;
         public bool UseTriangleOccupancy { get; }
 
-        /// <summary>Detached candidate workspace. Immutable geometry/records are shared; every writable index and row is copied.</summary>
-        internal LogicGrid CopyForPreview()
+        internal int OccupantCount => _rows.Count;
+
+        internal bool MatchesOccupant(UnitId id, GridPoint anchor, GridDirection facing,
+            IReadOnlyList<DirectionalTriangleSet> directions)
+            => _rows.TryGetValue(id.Value, out var row) && row.Anchor == anchor && row.Facing == facing
+                && ReferenceEquals(row.Directions, directions);
+
+        // A filtered forecast reconstructs pending destinations and reservations from visible
+        // plans only. Neither owner index nor any mutable row is shared between forks.
+        internal void CopyOccupancyTo(LogicGrid copy, bool includePending = false)
         {
-            var copy = new LogicGrid(_boundary, _staticWalls == null ? null : new List<GridPoint>(_staticWalls), UseTriangleOccupancy);
+            if (copy._rows.Count != 0 || copy.UseTriangleOccupancy != UseTriangleOccupancy)
+                throw new InvalidOperationException("Occupancy copy requires an empty compatible grid.");
             foreach (var pair in _rows)
             {
                 var row = pair.Value;
                 copy._rows.Add(pair.Key, new UnitRow { UnitId = row.UnitId, Anchor = row.Anchor, Facing = row.Facing,
-                    Directions = row.Directions, Triangles = row.Triangles, Cells = row.Cells, PendingDestination = row.PendingDestination });
+                    Directions = row.Directions, Triangles = row.Triangles, Cells = row.Cells,
+                    PendingDestination = includePending ? row.PendingDestination : null });
             }
             copy._unitIds.AddRange(_unitIds);
-            foreach (var pair in _cellOwner) copy._cellOwner.Add(pair.Key, pair.Value);
-            foreach (var pair in _triangleOwner) copy._triangleOwner.Add(pair.Key, pair.Value);
+            copy._cellOwner = new Dictionary<GridPoint, long>(_cellOwner);
+            copy._triangleOwner = new Dictionary<TrianglePoint, long>(_triangleOwner);
+        }
+
+        /// <summary>Detached candidate workspace. Immutable geometry/records are shared; every writable index and row is copied.</summary>
+        internal LogicGrid CopyForPreview()
+        {
+            var copy = new LogicGrid(_boundary, _staticWalls == null ? null : new List<GridPoint>(_staticWalls), UseTriangleOccupancy);
+            copy.ForecastGeometry = ForecastGeometry;
+            CopyOccupancyTo(copy, includePending: true);
             foreach (var pair in _reservations) copy._reservations.Add(pair.Key, pair.Value);
             foreach (var pair in _reservationHolders) copy._reservationHolders.Add(pair.Key, new List<ReservationKey>(pair.Value));
             return copy;
@@ -169,6 +198,12 @@ namespace ProjectHero.Logic.Grid
         public string RegisterUnit(
             UnitId unitId, GridPoint origin, GridDirection facing,
             IReadOnlyList<DirectionalTriangleSet> volumeDirections)
+            => RegisterUnit(unitId, origin, facing, volumeDirections, null);
+
+        // Only immutable geometry can cross a forecast boundary. Always register a fresh row
+        // and check it against this grid, without inheriting pending moves or reservations.
+        internal string RegisterUnit(UnitId unitId, GridPoint origin, GridDirection facing,
+            IReadOnlyList<DirectionalTriangleSet> volumeDirections, LogicGrid geometrySource)
         {
             if (_rows.ContainsKey(unitId.Value))
                 return LogicGridCodes.LOGIC_GRID_UNIT_ALREADY_REGISTERED;
@@ -180,11 +215,22 @@ namespace ProjectHero.Logic.Grid
             if (!GridDirectionInfo.IsValidIndex((int)facing))
                 return LogicGridCodes.LOGIC_GRID_VOLUME_TABLE_NOT_CANONICAL;
 
-            string tableError = VolumeFootprint.ValidateDirectionsTable(volumeDirections);
-            if (tableError != null) return tableError;
-
-            IReadOnlyList<TrianglePoint> triangles = VolumeFootprint.ResolveTriangles(volumeDirections, origin, facing);
-            IReadOnlyList<GridPoint> cells = VolumeFootprint.ResolveCells(volumeDirections, origin, facing);
+            IReadOnlyList<TrianglePoint> triangles;
+            IReadOnlyList<GridPoint> cells;
+            if (geometrySource != null && geometrySource._rows.TryGetValue(unitId.Value, out var prior)
+                && prior.Anchor.Equals(origin) && prior.Facing == facing && prior.HasVolumeTable
+                && ReferenceEquals(prior.Directions, volumeDirections))
+            {
+                triangles = prior.Triangles;
+                cells = prior.Cells;
+            }
+            else
+            {
+                string tableError = VolumeFootprint.ValidateDirectionsTable(volumeDirections);
+                if (tableError != null) return tableError;
+                triangles = VolumeFootprint.ResolveTriangles(volumeDirections, origin, facing);
+                cells = VolumeFootprint.ResolveCells(volumeDirections, origin, facing);
+            }
 
             // footprint 与现有权威占位相交 ⇒ 整体拒绝（不是"后写覆盖"）。
             for (int i = 0; i < cells.Count; i++)
@@ -608,8 +654,78 @@ namespace ProjectHero.Logic.Grid
                 return LogicGridCodes.LOGIC_GRID_UNIT_UNKNOWN;
             if (!_boundary.Contains(to)) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
 
-            IReadOnlyList<TrianglePoint> triangles = ResolveTriangles(row, to, facing);
-            IReadOnlyList<GridPoint> cells = ResolveCells(row, to, facing);
+            return CommitAnchor(row, ResolveFootprint(row, to, facing));
+        }
+
+        // Geometry only. Occupancy, reservations and legality are checked in the consuming grid.
+        internal readonly struct DestinationFootprint
+        {
+            internal readonly UnitId UnitId;
+            internal readonly GridPoint Anchor;
+            internal readonly GridDirection Facing;
+            internal readonly IReadOnlyList<TrianglePoint> Triangles;
+            internal readonly IReadOnlyList<GridPoint> Cells;
+
+            internal DestinationFootprint(UnitId unitId, GridPoint anchor, GridDirection facing,
+                IReadOnlyList<TrianglePoint> triangles, IReadOnlyList<GridPoint> cells)
+            {
+                UnitId = unitId;
+                Anchor = anchor;
+                Facing = facing;
+                Triangles = triangles;
+                Cells = cells;
+            }
+        }
+
+        // Owned by one sanitized AI forecast. Sibling grids share immutable geometry only.
+        // The same unit ID can be registered with a different volume table in another branch.
+        internal sealed class ForecastFootprints
+        {
+            private readonly Dictionary<(UnitId, GridPoint, GridDirection),
+                (IReadOnlyList<DirectionalTriangleSet> Directions, DestinationFootprint Body)> _bodies = new();
+
+            internal DestinationFootprint Resolve(UnitId unit, GridPoint to, GridDirection facing,
+                IReadOnlyList<DirectionalTriangleSet> directions)
+            {
+                var key = (unit, to, facing);
+                if (_bodies.TryGetValue(key, out var prior) && ReferenceEquals(prior.Directions, directions))
+                    return prior.Body;
+
+                var triangles = VolumeFootprint.ResolveTriangles(directions, to, facing);
+                var cells = VolumeFootprint.CellsFromTriangles(triangles);
+                var body = new DestinationFootprint(unit, to, facing,
+                    UnitRow.ReadOnly(triangles), UnitRow.ReadOnly(cells));
+                _bodies[key] = (directions, body);
+                return body;
+            }
+        }
+
+        internal ForecastFootprints ForecastGeometry { get; set; }
+
+        private DestinationFootprint ResolveFootprint(UnitRow row, GridPoint to, GridDirection facing)
+        {
+            if (ForecastGeometry != null && row.HasVolumeTable)
+                return ForecastGeometry.Resolve(row.UnitId, to, facing, row.Directions);
+            var triangles = ResolveTriangles(row, to, facing);
+            var cells = row.HasVolumeTable ? VolumeFootprint.CellsFromTriangles(triangles) : new[] { to };
+            return new DestinationFootprint(row.UnitId, to, facing, triangles, cells);
+        }
+
+        internal string CommitDodgeAnchor(in DestinationFootprint footprint)
+        {
+            if (!_rows.TryGetValue(footprint.UnitId.Value, out UnitRow row))
+                return LogicGridCodes.LOGIC_GRID_UNIT_UNKNOWN;
+            if (!_boundary.Contains(footprint.Anchor)) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
+            return CommitAnchor(row, footprint);
+        }
+
+        private string CommitAnchor(UnitRow row, in DestinationFootprint footprint)
+        {
+            var unitId = row.UnitId;
+            var to = footprint.Anchor;
+            var facing = footprint.Facing;
+            var triangles = footprint.Triangles;
+            var cells = footprint.Cells;
             if (TouchesStaticWall(to, cells)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
             if (UseTriangleOccupancy)
                 foreach (var cell in cells)
@@ -676,25 +792,29 @@ namespace ProjectHero.Logic.Grid
         /// <see cref="LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER"/>。
         /// </summary>
         public string ValidateDestinationFor(UnitId unitId, GridPoint to, GridDirection facing)
+            => ValidateDestinationFor(unitId, to, facing, out _);
+
+        internal string ValidateDestinationFor(UnitId unitId, GridPoint to, GridDirection facing,
+            out DestinationFootprint footprint)
         {
+            footprint = default;
             if (!_rows.TryGetValue(unitId.Value, out UnitRow row))
                 return LogicGridCodes.LOGIC_GRID_UNIT_UNKNOWN;
             if (!GridDirectionInfo.IsValidIndex((int)facing))
                 return LogicGridCodes.LOGIC_GRID_VOLUME_TABLE_NOT_CANONICAL;
             if (!_boundary.Contains(to)) return LogicGridCodes.LOGIC_GRID_OUT_OF_BOUNDS;
 
-            IReadOnlyList<TrianglePoint> triangles;
-            IReadOnlyList<GridPoint> cells;
             try
             {
-                triangles = ResolveTriangles(row, to, facing);
-                cells = ResolveCells(row, to, facing);
+                footprint = ResolveFootprint(row, to, facing);
             }
             catch (LogicDefinitionException)
             {
                 return LogicGridCodes.LOGIC_GRID_VOLUME_TABLE_NOT_CANONICAL;
             }
 
+            var triangles = footprint.Triangles;
+            var cells = footprint.Cells;
             if (TouchesStaticWall(to, cells)) return LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER;
             for (int i = 0; i < cells.Count; i++)
             {
@@ -713,21 +833,34 @@ namespace ProjectHero.Logic.Grid
         /// <summary>Future bodies conservatively block the whole path query, using the same footprint as CommitAnchor.</summary>
         internal bool DestinationOverlapsReservedBody(UnitId unitId, GridPoint to, GridDirection facing)
         {
+            if (_reservations.Count == 0) return false;
             using var intersecting = EnumerateReservedBodiesOverlapping(unitId, to, facing).GetEnumerator();
             return intersecting.MoveNext();
         }
 
         internal IEnumerable<Reservation> EnumerateReservedBodiesOverlapping(UnitId unitId, GridPoint to, GridDirection facing)
         {
-            if (!_rows.TryGetValue(unitId.Value, out UnitRow mover)) yield break;
+            if (_reservations.Count == 0 || !_rows.TryGetValue(unitId.Value, out UnitRow mover))
+                return Array.Empty<Reservation>();
+            return EnumerateReservedBodiesOverlapping(unitId,
+                UseTriangleOccupancy ? null : ResolveCells(mover, to, facing), ResolveTriangles(mover, to, facing));
+        }
+
+        internal IEnumerable<Reservation> EnumerateReservedBodiesOverlapping(in DestinationFootprint footprint)
+            => _reservations.Count == 0 ? Array.Empty<Reservation>()
+                : EnumerateReservedBodiesOverlapping(footprint.UnitId, footprint.Cells, footprint.Triangles);
+
+        private IEnumerable<Reservation> EnumerateReservedBodiesOverlapping(UnitId unitId,
+            IReadOnlyList<GridPoint> targetCells, IReadOnlyList<TrianglePoint> targetTriangles)
+        {
             if (UseTriangleOccupancy)
             {
-                foreach (var reservation in ReservationsOverlappingTriangles(ResolveTriangles(mover, to, facing)))
+                foreach (var reservation in ReservationsOverlappingTriangles(targetTriangles))
                     if (reservation.UnitId != unitId) yield return reservation;
                 yield break;
             }
-            var cells = new HashSet<GridPoint>(ResolveCells(mover, to, facing));
-            var triangles = new HashSet<TrianglePoint>(ResolveTriangles(mover, to, facing));
+            var cells = new HashSet<GridPoint>(targetCells);
+            var triangles = new HashSet<TrianglePoint>(targetTriangles);
             foreach (var reservation in _reservations.Values)
             {
                 if (reservation.UnitId == unitId || !_rows.TryGetValue(reservation.UnitId.Value, out UnitRow other)) continue;

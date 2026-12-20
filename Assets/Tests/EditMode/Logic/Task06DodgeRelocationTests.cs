@@ -52,6 +52,31 @@ namespace ProjectHero.Logic.Tests
             => new DodgeDestinationRules(maxSteps, Pattern(blocked));
 
         [Test]
+        public void SpaceSnapshotSharesReadOnlyFootprintsAndFreezesReplacedRows()
+        {
+            var h = NewHarness();
+            var volume = DirectionalGeometry.ExpandFromBases(new[] { new TrianglePoint(1, 0, 1) },
+                new[] { new TrianglePoint(1, 0, -1) });
+            var unit = U(1);
+            Assert.That(h.Grid.RegisterUnit(unit, new GridPoint(0, 0), GridDirection.East, volume), Is.Null);
+            var before = h.Dodge.CaptureSpaceSnapshot(1);
+            var old = before.Units[0];
+            Assert.That(old.Triangles, Is.SameAs(h.Grid.TrianglesOf(unit)));
+            Assert.That(old.Cells, Is.SameAs(h.Grid.CellsOf(unit)));
+            Assert.That(h.Dodge.CaptureSpaceSnapshot(2).Units, Is.SameAs(before.Units));
+            Assert.Throws<NotSupportedException>(() => ((IList<GridPoint>)old.Cells).Clear());
+            Assert.Throws<NotSupportedException>(() => ((IList<TrianglePoint>)old.Triangles).Clear());
+            var original = old.Triangles[0];
+            Assert.That(h.Grid.CommitAnchor(unit, new GridPoint(6, 0), GridDirection.East), Is.Null);
+            var after = h.Dodge.CaptureSpaceSnapshot(3);
+            Assert.That(after.Units[0].Triangles[0], Is.Not.EqualTo(original));
+            Assert.That(old.Triangles[0], Is.EqualTo(original));
+            Assert.That(h.Grid.UnregisterUnit(unit), Is.Null);
+            Assert.That(h.Dodge.CaptureSpaceSnapshot(4).Units, Is.Empty);
+            Assert.That(after.Units[0].Anchor, Is.EqualTo(new GridPoint(6, 0)));
+        }
+
+        [Test]
         public void TwoDodgeReservationsCanShareAnAnchorWithDisjointTriangles()
         {
             var grid = new LogicGrid(Wide, useTriangleOccupancy: true);

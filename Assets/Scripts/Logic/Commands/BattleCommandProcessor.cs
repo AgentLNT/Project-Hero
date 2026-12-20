@@ -172,7 +172,7 @@ namespace ProjectHero.Logic.Commands
         {
             if (envelopes == null || envelopes.Count == 0) return Array.Empty<CommandRejectionRecord>();
 
-            var rejections = new List<CommandRejectionRecord>();
+            List<CommandRejectionRecord> rejections = null;
             for (int i = 0; i < envelopes.Count; i++)
             {
                 CommandEnvelope envelope = envelopes[i];
@@ -180,9 +180,13 @@ namespace ProjectHero.Logic.Commands
                 Processing?.Invoke(envelope);
                 string error = ProcessAuthorized(envelope, tick, batchBaseScheduleRevision);
                 Processed?.Invoke(envelope, error);
-                if (error != null) rejections.Add(new CommandRejectionRecord(envelope, error));
+                if (error != null)
+                {
+                    rejections ??= new List<CommandRejectionRecord>();
+                    rejections.Add(new CommandRejectionRecord(envelope, error));
+                }
             }
-            return rejections;
+            return rejections == null ? Array.Empty<CommandRejectionRecord>() : rejections;
         }
 
         /// <summary>诊断文本（不参与逻辑与哈希）。</summary>

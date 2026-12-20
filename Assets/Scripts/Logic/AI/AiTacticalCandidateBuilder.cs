@@ -48,6 +48,9 @@ namespace ProjectHero.Logic.AI
         }
 
         public static IReadOnlyList<AiTacticalCandidate> Ordinary(AiDecisionContext context)
+            => Ordinary(context, guardsOnly: false);
+
+        internal static IReadOnlyList<AiTacticalCandidate> Ordinary(AiDecisionContext context, bool guardsOnly)
         {
             var result = new List<AiTacticalCandidate>();
             if (!context.HasSubmissionWindow) return result;
@@ -60,6 +63,7 @@ namespace ProjectHero.Logic.AI
                 foreach (var id in context.Snapshot.ActionSetOf(owner).OrderBy(a => a.Value, StringComparer.Ordinal))
                 {
                     var spec = context.Snapshot.FindAction(id);
+                    if (guardsOnly && spec?.Type != ActionType.Guard) continue;
                     if (spec?.Type == ActionType.Attack)
                     {
                         foreach (var target in context.Candidates.Inspect(spec, owner, context.Snapshot.VisibleUnitIds).OrderBy(t => t.UnitId.Value))

@@ -74,14 +74,48 @@ namespace ProjectHero.Logic.Movement
         public PathSearchResult FindPathFor(ActionPlan plan, long startTick)
             => FindPathFor(plan, startTick, plan == null ? null : _authority.FindLane(plan.OwnerUnitId)?.Plans);
 
+        // The caller owns this one-entry cache on the stack, only for the read-only portion
+        // of one edit. Resolve the projected chain origin again on every fixed-point pass.
+        internal ref struct LastPath
+        {
+            private LogicPathfinder _finder;
+            private GridPoint _from, _to;
+            private UnitId _owner;
+            private ActionPlanId _plan;
+            private PathSearchResult _result;
+
+            internal PathSearchResult Find(LogicPathfinder finder, GridPoint from, GridPoint to,
+                UnitId owner, ActionPlanId plan)
+            {
+                if (_finder == finder && _from.Equals(from) && _to.Equals(to) && _owner == owner && _plan == plan)
+                    return _result;
+                _result = finder.FindPath(from, to, owner, plan);
+                _finder = finder;
+                _from = from;
+                _to = to;
+                _owner = owner;
+                _plan = plan;
+                return _result;
+            }
+        }
+
         internal PathSearchResult FindPathFor(ActionPlan plan, long startTick, IReadOnlyList<ActionPlan> candidates)
+        {
+            LastPath single = default;
+            return FindPathFor(plan, startTick, candidates, ref single);
+        }
+
+        internal PathSearchResult FindPathFor(ActionPlan plan, long startTick, IReadOnlyList<ActionPlan> candidates,
+            ref LastPath last)
         {
             if (plan == null) return PathSearchResult.FailedAtPreflight(ScheduleCodes.SCHEDULE_OPERATION_INVALID);
             if (!plan.Destination.HasValue)
                 return PathSearchResult.FailedAtPreflight(PathSearchCodes.PATH_INVALID_DESTINATION);
 
             GridPoint from = ProjectedOriginOf(plan, startTick, candidates);
-            return _pathfinder.FindPath(from, plan.Destination.Value, plan.OwnerUnitId, plan.ActionPlanId);
+            return _grid.ForecastGeometry == null
+                ? _pathfinder.FindPath(from, plan.Destination.Value, plan.OwnerUnitId, plan.ActionPlanId)
+                : last.Find(_pathfinder, from, plan.Destination.Value, plan.OwnerUnitId, plan.ActionPlanId);
         }
 
         /// <summary>

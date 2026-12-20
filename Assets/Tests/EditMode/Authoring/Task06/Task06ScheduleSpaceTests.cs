@@ -113,6 +113,151 @@ namespace ProjectHero.Authoring.Tests.Task06
             return plan;
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ForecastGeometrySharesOnlyReadOnlyShapesAcrossBranches(bool triangles)
+        {
+            var grid = new LogicGrid(new GridBoundaryDefinition(new GridPoint(-40, -40), new GridPoint(40, 40)),
+                useTriangleOccupancy: triangles) { ForecastGeometry = new LogicGrid.ForecastFootprints() };
+            IReadOnlyList<DirectionalTriangleSet> Shape(int x) => DirectionalGeometry.ExpandFromBases(
+                new[] { new TrianglePoint(x, 0, 1) }, new[] { new TrianglePoint(4, 1, -1) });
+            var shape = Shape(3);
+            Assert.That(grid.RegisterUnit(Hero, HeroAnchor, GridDirection.East, shape), Is.Null);
+            var sibling = grid.CopyForPreview();
+            var target = new GridPoint(12, 0);
+            Assert.That(grid.ValidateDestinationFor(Hero, target, GridDirection.East, out var first), Is.Null);
+            Assert.That(sibling.ValidateDestinationFor(Hero, target, GridDirection.East, out var shared), Is.Null);
+            Assert.That(shared.Triangles, Is.SameAs(first.Triangles));
+            Assert.That(shared.Cells, Is.SameAs(first.Cells));
+            Assert.Throws<NotSupportedException>(() => ((IList<GridPoint>)shared.Cells).Clear());
+            Assert.Throws<NotSupportedException>(() => ((IList<TrianglePoint>)shared.Triangles).Clear());
+            Assert.That(sibling.ValidateDestinationFor(Hero, target, GridDirection.West, out var turned), Is.Null);
+            Assert.That(turned.Cells, Is.EqualTo(VolumeFootprint.ResolveCells(shape, target, GridDirection.West)));
+            Assert.That(turned.Cells, Is.Not.EqualTo(first.Cells));
+
+            Assert.That(sibling.RegisterUnit(Enemy, target, GridDirection.East, shape), Is.Null);
+            Assert.That(sibling.ValidateDestinationFor(Hero, target, GridDirection.East), Is.Not.Null);
+            Assert.That(grid.ValidateDestinationFor(Hero, target, GridDirection.East), Is.Null);
+            Assert.That(sibling.UnregisterUnit(Enemy), Is.Null);
+            Assert.That(sibling.RegisterUnit(Enemy, EnemyDestination, GridDirection.East, shape), Is.Null);
+            Assert.That(sibling.TryReserve(new Reservation(new ReservationKey(new ActionPlanId(99), 0),
+                Enemy, target, 1, 10)), Is.Null);
+            Assert.That(sibling.DestinationOverlapsReservedBody(Hero, target, GridDirection.East), Is.True);
+            Assert.That(grid.DestinationOverlapsReservedBody(Hero, target, GridDirection.East), Is.False);
+
+            Assert.That(grid.UnregisterUnit(Hero), Is.Null);
+            var replacement = Shape(5);
+            Assert.That(grid.RegisterUnit(Hero, HeroAnchor, GridDirection.East, replacement), Is.Null);
+            Assert.That(grid.ValidateDestinationFor(Hero, target, GridDirection.East, out var changed), Is.Null);
+            Assert.That(changed.Cells, Is.EqualTo(VolumeFootprint.ResolveCells(replacement, target, GridDirection.East)));
+            Assert.That(changed.Cells, Is.Not.EqualTo(first.Cells));
+            Assert.That(grid.UnregisterUnit(Hero), Is.Null);
+            var error = grid.RegisterUnitWithPointFootprint(Hero, HeroAnchor, GridDirection.East);
+            if (triangles)
+            {
+                Assert.That(error, Is.EqualTo(LogicGridCodes.LOGIC_GRID_VOLUME_TABLE_NOT_CANONICAL));
+                return;
+            }
+            Assert.That(error, Is.Null);
+            Assert.That(grid.ValidateDestinationFor(Hero, target, GridDirection.East, out var point), Is.Null);
+            Assert.That(point.Cells, Is.EqualTo(new[] { target }));
+        }
+
+        private static AddOrdinaryPlanOperation Move(long key, UnitId unit, GridPoint to, long start = Tick)
+            => new(key, unit, new ActionSpecId(Task05Farm.MoveId), start, Facing: GridDirection.East, Destination: to);
+
+        [Test]
+        public void MixedPreviewChecksLaterEditableMovesAndRollsBackTheirConflictingDestinations()
+        {
+            var f = NewFixture();
+            f.Grid.ForecastGeometry = new LogicGrid.ForecastFootprints();
+            var attack = f.Scheduler.AddOp(1, 400);
+            var moves = new ScheduleEditOperation[] { attack, Move(2, Hero, HeroDestination), Move(3, Enemy, HeroDestination) };
+            Assert.That(f.Scheduler.Preview(new ScheduleEditOperation[] { attack }).Succeeded, Is.True);
+            var preview = f.Scheduler.Preview(moves);
+            Assert.That(preview.RejectionCode, Is.EqualTo(PathSearchCodes.PATH_INVALID_DESTINATION));
+            Assert.That(f.Scheduler.Apply(moves).RejectionCode, Is.EqualTo(preview.RejectionCode));
+            Assert.That(f.Revision, Is.Zero);
+            Assert.That(f.Grid.AllReservationsOrdered(), Is.Empty);
+            Assert.That(f.Movement.AllSegmentsOrdered(), Is.Empty);
+            var move = AddMove(f, 1, Hero, HeroDestination);
+            Assert.That(f.Movement.ValidateMovementSpacePreview(new[] { Task05Scheduler.Lock(move.CopyForPreview()) },
+                f.Revision, Tick), Is.Null);
+        }
+
+        [Test]
+        public void ForecastPathPreviewTracksQueuedOriginsAndNeverReusesAResultAcrossTransactions()
+        {
+            var f = NewFixture();
+            f.Grid.ForecastGeometry = new LogicGrid.ForecastFootprints();
+            var next = new GridPoint(8, 0);
+            var chain = new ScheduleEditOperation[] { Move(1, Hero, HeroDestination), Move(2, Hero, next, 300) };
+            var preview = f.Scheduler.Preview(chain);
+            Assert.That(preview.Succeeded, Is.True, preview.RejectionCode);
+            Assert.That(preview.PreviewPlans.Count, Is.EqualTo(2));
+            Assert.That(preview.PreviewPlans[0].Path, Is.EqualTo(new[] { HeroAnchor, HeroFirstStep, HeroDestination }));
+            Assert.That(preview.PreviewPlans[1].Path, Is.EqualTo(new[] { HeroDestination, new GridPoint(6, 0), next }));
+            OccupyByForeignReservation(f, Enemy, next);
+            var before = SpaceSignature(f);
+            Assert.That(f.Scheduler.Preview(chain).RejectionCode, Is.EqualTo(PathSearchCodes.PATH_INVALID_DESTINATION));
+            Assert.That(f.Scheduler.Apply(chain).RejectionCode, Is.EqualTo(PathSearchCodes.PATH_INVALID_DESTINATION));
+            Assert.That(SpaceSignature(f), Is.EqualTo(before));
+            Assert.That(f.Revision, Is.Zero);
+            Assert.That(f.Grid.ReleaseReservation(new ReservationKey(new ActionPlanId(9000), 0)), Is.True);
+            Assert.That(f.Scheduler.Apply(chain).Succeeded, Is.True);
+            Assert.That(f.Movement.AllSegmentsOrdered().Count, Is.EqualTo(4));
+            Assert.That(f.Movement.VerifyInvariants(), Is.Null);
+        }
+
+        [Test]
+        public void RepeatedPathIsLocalToTheFinderOriginOwnerPlanAndDestination()
+        {
+            var f = NewFixture();
+            var finder = f.Calculator.Pathfinder;
+            var other = NewFixture();
+            LogicGridMovementPathCalculator.LastPath last = default;
+            var id = new ActionPlanId(10);
+            var path = last.Find(finder, HeroAnchor, HeroFarDestination, Hero, id);
+            Assert.That(path.Succeeded, Is.True);
+            Assert.That(last.Find(finder, HeroAnchor, HeroFarDestination, Hero, id), Is.SameAs(path));
+            Assert.That(path.Path, Is.EqualTo(finder.FindPath(HeroAnchor, HeroFarDestination, Hero, id).Path));
+            var different = last.Find(finder, HeroAnchor, HeroFarDestination, Hero, new ActionPlanId(11));
+            Assert.That(different, Is.Not.SameAs(path));
+            var foreign = last.Find(finder, HeroAnchor, HeroFarDestination, Enemy, new ActionPlanId(11));
+            Assert.That(foreign.FailureCode, Is.EqualTo(PathSearchCodes.PATH_INVALID_START));
+            var moved = last.Find(finder, EnemyAnchor, HeroFarDestination, Enemy, new ActionPlanId(11));
+            Assert.That(moved.Succeeded, Is.True);
+            Assert.That(last.Find(finder, EnemyAnchor, HeroDestination, Enemy, new ActionPlanId(11)).Destination,
+                Is.EqualTo(HeroDestination));
+            OccupyByForeignReservation(other, Hero, HeroDestination);
+            Assert.That(last.Find(other.Calculator.Pathfinder, EnemyAnchor, HeroDestination, Enemy,
+                new ActionPlanId(11)).FailureCode, Is.EqualTo(PathSearchCodes.PATH_INVALID_DESTINATION));
+        }
+
+        private sealed class ReservingPreview : IEditableMovementSpacePort, IEditableMovementSpacePreviewPort
+        {
+            private readonly Fixture _fixture;
+            public ReservingPreview(Fixture fixture) => _fixture = fixture;
+            public string RebuildMovementSpace(IReadOnlyList<ActionPlan> plans, long revision, long tick)
+                => throw new InvalidOperationException("Preview must not commit");
+            public string ValidateMovementSpacePreview(IReadOnlyList<ActionPlan> plans, long revision, long tick)
+            {
+                OccupyByForeignReservation(_fixture, Enemy, HeroDestination);
+                return null;
+            }
+        }
+
+        [Test]
+        public void PreviewRechecksGridAfterForeignSpacePort()
+        {
+            var f = NewFixture();
+            f.Grid.ForecastGeometry = new LogicGrid.ForecastFootprints();
+            f.Scheduler.Editor.MovementSpacePort = new ReservingPreview(f);
+            var result = f.Scheduler.Preview(new ScheduleEditOperation[] { Move(1, Hero, HeroDestination) });
+            Assert.That(result.RejectionCode, Is.EqualTo(PathSearchCodes.PATH_INVALID_DESTINATION));
+            Assert.That(f.Revision, Is.Zero);
+        }
+
         private static string SegmentSignature(Fixture f)
         {
             var builder = new StringBuilder();

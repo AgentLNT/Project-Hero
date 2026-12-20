@@ -158,7 +158,7 @@ namespace ProjectHero.Logic.Movement
     /// <strong>任何 Dodge 提交前的统一只读空间快照</strong>（任务包「必须产出」11 末段）。
     ///
     /// 任务 08 用它 + 同一批冻结 Intent 建立"旧接触"证据；提交后再取新位置建"新接触"，
-    /// 两者取并集、保留 Undodgeable 旧接触并去重。快照是<strong>冻结的深拷贝</strong>：
+    /// 两者取并集、保留 Undodgeable 旧接触并去重。快照只共享不可变的占位数据，
     /// 提交之后旧快照仍然只反映提交前的位置，因此旧接触证据不会丢失。
     /// </summary>
     public sealed record DodgeSpaceSnapshot(
@@ -289,13 +289,6 @@ namespace ProjectHero.Logic.Movement
 
         private readonly List<DodgeCommitResult> _commitLog = new List<DodgeCommitResult>();
         private IReadOnlyList<DodgeSpaceUnitEntry> _spaceUnits = Array.Empty<DodgeSpaceUnitEntry>();
-        private static bool SamePoints<T>(IReadOnlyList<T> a, IReadOnlyList<T> b)
-        {
-            if (a.Count != b.Count) return false;
-            for (int i = 0; i < a.Count; i++) if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) return false;
-            return true;
-        }
-
         public DodgeRelocationAuthority(
             LogicGrid grid,
             LogicGridMovementAuthority movement,
@@ -381,9 +374,20 @@ namespace ProjectHero.Logic.Movement
 
         /// <summary>
         /// <strong>统一只读空间快照</strong>：单位锚点/朝向/footprint + 移动 Reservation +
-        /// Dodge 目的格预留 + 活动移动段。全部为冻结深拷贝，提交后旧快照不变。
+        /// Dodge 目的格预留 + 活动移动段。网格登记的点集只读且整份替换，旧快照可安全共享。
         /// </summary>
         public DodgeSpaceSnapshot CaptureSpaceSnapshot(long tick)
+            => new DodgeSpaceSnapshot(
+                tick,
+                CaptureSpaceUnits(),
+                Snapshot(_grid.AllReservationsOrdered()),
+                AllReservationsOrdered(),
+                Snapshot(_movement.AllSegmentsOrdered()));
+
+        // Siblings share only immutable entries. Validate against this grid on every capture.
+        internal void SeedSpaceUnits(IReadOnlyList<DodgeSpaceUnitEntry> units) => _spaceUnits = units;
+
+        internal IReadOnlyList<DodgeSpaceUnitEntry> CaptureSpaceUnits()
         {
             IReadOnlyList<UnitId> units = _grid.RegisteredUnitsOrdered();
             List<DodgeSpaceUnitEntry> entries = null;
@@ -395,24 +399,19 @@ namespace ProjectHero.Logic.Movement
                 var cells = _grid.CellsOf(unitId); var triangles = _grid.TrianglesOf(unitId);
                 var previous = i < _spaceUnits.Count ? _spaceUnits[i] : null;
                 bool same = previous != null && previous.UnitId == unitId && previous.Anchor == anchor && previous.Facing == facing
-                    && SamePoints(previous.Cells, cells) && SamePoints(previous.Triangles, triangles);
+                    && ReferenceEquals(previous.Cells, cells) && ReferenceEquals(previous.Triangles, triangles);
                 if (!same && entries == null)
                 {
                     entries = new List<DodgeSpaceUnitEntry>(units.Count);
                     for (int prior = 0; prior < i; prior++) entries.Add(_spaceUnits[prior]);
                 }
-                if (entries != null) entries.Add(same ? previous : new DodgeSpaceUnitEntry(unitId, anchor, facing, Snapshot(cells), Snapshot(triangles)));
+                if (entries != null) entries.Add(same ? previous : new DodgeSpaceUnitEntry(unitId, anchor, facing, cells, triangles));
             }
             if (entries != null) _spaceUnits = entries.AsReadOnly();
             else if (_spaceUnits.Count != units.Count)
             { var prefix = new List<DodgeSpaceUnitEntry>(units.Count); for (int i = 0; i < units.Count; i++) prefix.Add(_spaceUnits[i]); _spaceUnits = prefix.AsReadOnly(); }
 
-            return new DodgeSpaceSnapshot(
-                tick,
-                _spaceUnits,
-                Snapshot(_grid.AllReservationsOrdered()),
-                AllReservationsOrdered(),
-                Snapshot(_movement.AllSegmentsOrdered()));
+            return _spaceUnits;
         }
 
         /// <summary>构造"提交前 / 提交后"成对的报告（任务 08 的固定阶段入口）。</summary>
@@ -598,15 +597,14 @@ namespace ProjectHero.Logic.Movement
 
             // 4. 完整 footprint 的合法性与权威占位（只读）。
             string space = _grid.ValidateDestinationFor(
-                provisional.UnitId, provisional.Destination, provisional.Facing);
+                provisional.UnitId, provisional.Destination, provisional.Facing, out var footprint);
             if (space != null) return space;
-            if (!sameSpot && _grid.DestinationOverlapsReservedBody(provisional.UnitId, provisional.Destination, provisional.Facing))
+            if (!sameSpot && HasBlockingMoveReservation(provisional, footprint, moves: true))
                 return DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER;
 
-            IReadOnlyList<GridPoint> cells = _grid.ResolveDestinationCells(
-                provisional.UnitId, provisional.Destination, provisional.Facing);
+            var cells = footprint.Cells;
             if (cells.Count == 0) return DodgeRelocationCodes.DODGE_DESTINATION_VOLUME_NOT_CANONICAL;
-            if (_grid.UseTriangleOccupancy && HasOverlappingMoveReservation(provisional))
+            if (sameSpot && _grid.UseTriangleOccupancy && HasBlockingMoveReservation(provisional, footprint, moves: false))
                 return DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER;
 
             // 4. 时间窗冲突：其他计划的移动 Reservation。
@@ -627,7 +625,7 @@ namespace ProjectHero.Logic.Movement
                 if (!other.Overlaps(provisional.ReservedAtTick, provisional.LastReservedTick + 1L)) continue;
                 bool overlap = _grid.UseTriangleOccupancy
                     ? VolumeFootprint.Intersects(
-                        _grid.ResolveDestinationTriangles(provisional.UnitId, provisional.Destination, provisional.Facing),
+                        footprint.Triangles,
                         _grid.ResolveDestinationTriangles(other.UnitId, other.Destination, other.Facing))
                     : VolumeFootprint.Intersects(cells, _grid.ResolveDestinationCells(other.UnitId, other.Destination, other.Facing));
                 if (overlap) return DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER + ":dodge=" + other;
@@ -636,10 +634,12 @@ namespace ProjectHero.Logic.Movement
             return null;
         }
 
-        private bool HasOverlappingMoveReservation(DodgeDestinationReservation dodge)
+        private bool HasBlockingMoveReservation(DodgeDestinationReservation dodge,
+            in LogicGrid.DestinationFootprint footprint, bool moves)
         {
-            foreach (var move in _grid.EnumerateReservedBodiesOverlapping(dodge.UnitId, dodge.Destination, dodge.Facing))
-                if (dodge.Overlaps(move.StartTick, move.EndTick)) return true;
+            // 换位后持续占用落点，任意未来移动预留均阻挡。原地闪避只查重叠时段。
+            foreach (var move in _grid.EnumerateReservedBodiesOverlapping(footprint))
+                if (moves || dodge.Overlaps(move.StartTick, move.EndTick)) return true;
             return false;
         }
 
@@ -735,7 +735,7 @@ namespace ProjectHero.Logic.Movement
             if (anchor.X != from.X || anchor.Y != from.Y)
                 return Record(Fail(reservation, from, destination, DodgeRelocationCodes.DODGE_RELOCATION_ORIGIN_MISMATCH, tick));
 
-            string space = _grid.ValidateDestinationFor(unitId, destination, reservation.Facing);
+            string space = _grid.ValidateDestinationFor(unitId, destination, reservation.Facing, out var footprint);
             if (space != null)
             {
                 // 防御者自身原因（目的格已越界/被占/体积非法）⇒ TargetInvalid，单位不移动。
@@ -748,15 +748,8 @@ namespace ProjectHero.Logic.Movement
             }
 
             bool moves = from.X != destination.X || from.Y != destination.Y;
-            // The relocated unit stays on this footprint after the reaction ends.
-            if (moves && _grid.DestinationOverlapsReservedBody(unitId, destination, reservation.Facing))
-                return Record(FailTerminal(reservation, from, destination,
-                    DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER,
-                    "目标占位与其他单位已预留的移动占位冲突。", tick));
-
-            IReadOnlyList<GridPoint> cells =
-                _grid.ResolveDestinationCells(unitId, destination, reservation.Facing);
-            if (_grid.UseTriangleOccupancy && HasOverlappingMoveReservation(reservation))
+            var cells = footprint.Cells;
+            if ((moves || _grid.UseTriangleOccupancy) && HasBlockingMoveReservation(reservation, footprint, moves))
                 return Record(FailTerminal(reservation, from, destination, DodgeRelocationCodes.DODGE_DESTINATION_RESERVED_BY_OTHER,
                     "目标占位与其他单位已预留的移动占位冲突。", tick));
             for (int i = 0; !_grid.UseTriangleOccupancy && i < cells.Count; i++)
@@ -776,7 +769,7 @@ namespace ProjectHero.Logic.Movement
 
             // —— 阶段 B：原子提交（阶段 A 已把全部可失败条件排除，因此本阶段不可能失败）——
 
-            string commit = _grid.CommitAnchor(unitId, destination, reservation.Facing);
+            string commit = _grid.CommitDodgeAnchor(footprint);
             if (commit != null)
             {
                 // 防御性分支（R1 结构证明：见类文档"CommitAnchor 与 ValidateDestinationFor

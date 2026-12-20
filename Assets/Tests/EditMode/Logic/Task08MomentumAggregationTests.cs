@@ -53,6 +53,69 @@ namespace ProjectHero.Logic.Tests
             Assert.That(down.KnockbackSteps, Is.EqualTo(result.KnockbackSteps));
         }
 
+        private static TargetContact Push(long plan, long start, int impact, GridDirection direction,
+            TargetContactType kind = TargetContactType.DirectHit)
+            => new TargetContact(Key(kind, plan, plan, 9), direction, impact, 0, null, null)
+            { ControlEffects = AttackControlEffects.Displacement, SourceStartTick = start };
+
+        [TestCase(GridDirection.South, GridDirection.East)]
+        [TestCase(GridDirection.North, GridDirection.East)]
+        [TestCase(GridDirection.NorthEast, GridDirection.East)]
+        [TestCase(GridDirection.NorthWest, GridDirection.NorthWest)]
+        [TestCase(GridDirection.SouthWest, GridDirection.SouthWest)]
+        [TestCase(GridDirection.West, GridDirection.West)]
+        public void ScalarFlankUsesFirstWindupAndStrongestSingleImpact(GridDirection flank, GridDirection expected)
+        {
+            var first = Push(8, 2, 12, GridDirection.East, TargetContactType.ClashResidualImpact);
+            var later = Push(3, 4, 15, flank);
+            foreach (var order in new[] { new[] { later, first }, new[] { first, later } })
+            {
+                var input = new TargetAggregationInput(new UnitId(9), null, 10, order) { UseScalarImpact = true };
+                var result = TargetAggregator.Aggregate(input);
+                Assert.That(result.ResultantDirection, Is.EqualTo(expected));
+                Assert.That(result.ResultantMomentumUnits, Is.EqualTo(15));
+                Assert.That(result.KnockbackSteps, Is.EqualTo(1));
+                Assert.That(result.SelectedDisplacementSource.Value, Is.EqualTo(3));
+                Assert.That(TargetAggregator.Aggregate(input with { AlignDisplacement = false }).ResultantDirection, Is.EqualTo(flank));
+            }
+        }
+
+        [Test]
+        public void ScalarReferenceUsesActiveMotionThenStartThenEffectiveImpactThenPlanId()
+        {
+            var a = Push(9, 2, 30, GridDirection.East) with { ActionMomentumResistanceQ10 = 512 };
+            var b = Push(2, 2, 15, GridDirection.North);
+            var input = new TargetAggregationInput(new UnitId(9), null, 10, new[] { a, b }) { UseScalarImpact = true };
+            Assert.That(TargetAggregator.Aggregate(input).ResultantDirection, Is.EqualTo(GridDirection.North));
+            Assert.That(TargetAggregator.Aggregate(input).SelectedDisplacementSource.Value, Is.EqualTo(2));
+            var stronger = a with { IncomingMomentumUnits = 32 };
+            Assert.That(TargetAggregator.Aggregate(input with { Contacts = new[] { stronger, b } }).ResultantDirection, Is.EqualTo(GridDirection.East));
+            var active = TargetAggregator.Aggregate(input with { Contacts = new[] { stronger, b }, ActiveDisplacementDirection = GridDirection.South });
+            Assert.That(active.ResultantDirection, Is.EqualTo(GridDirection.South));
+            Assert.That(active.SelectedDisplacementSource.Value, Is.EqualTo(9));
+            var opposed = TargetAggregator.Aggregate(input with { ActiveDisplacementDirection = GridDirection.South });
+            Assert.That(opposed.KnockbackSteps, Is.Zero);
+            Assert.That(opposed.SelectedDisplacementSource.Value, Is.Zero);
+        }
+
+        [Test]
+        public void WeakFirstPushCanSetDirectionButCannotPoolBudgetOrRelayAcrossTheArc()
+        {
+            var resisted = Push(1, 0, 100, GridDirection.West) with { ActionMomentumResistanceQ10 = 1024 };
+            var otherTag = Push(2, 0, 100, GridDirection.West) with { ControlEffects = AttackControlEffects.Interrupt };
+            var first = Push(3, 1, 4, GridDirection.East);
+            var side = Push(4, 2, 8, GridDirection.North);
+            var input = new TargetAggregationInput(new UnitId(9), null, 10, new[] { resisted, otherTag, first, side })
+                { UseScalarImpact = true };
+            var weak = TargetAggregator.Aggregate(input);
+            Assert.That(weak.ResultantDirection, Is.EqualTo(GridDirection.East));
+            Assert.That(weak.KnockbackSteps, Is.Zero);
+            var outside = Push(5, 3, 20, GridDirection.NorthWest);
+            var strong = TargetAggregator.Aggregate(input with { Contacts = new[] { first, side, outside } });
+            Assert.That(strong.ResultantDirection, Is.EqualTo(GridDirection.NorthWest));
+            Assert.That(strong.KnockbackSteps, Is.EqualTo(2));
+        }
+
         [Test]
         public void OpposingContactsOnlyContributeToTheirDeclaredEffects()
         {

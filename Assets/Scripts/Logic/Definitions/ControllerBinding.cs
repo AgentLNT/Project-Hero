@@ -42,7 +42,8 @@ namespace ProjectHero.Logic.Definitions
             }
             if (AiExecution != AI.AiExecutionKind.SingleCommand)
             {
-                writer.Write("controller_binding.ai_execution_version", AI.AiBehaviorTree.Version);
+                writer.Write("controller_binding.ai_execution_version", ControlledSlots?.Count > 1
+                    ? AI.AiBehaviorTree.TeamVersion : AI.AiBehaviorTree.Version);
                 writer.Write("controller_binding.ai_execution", (int)AiExecution);
             }
             AiForecast?.WriteHashComponents(writer);

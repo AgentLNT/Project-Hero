@@ -41,7 +41,8 @@ namespace ProjectHero.Logic.Resources
         /// 但同样**不得**让预留悬挂到战斗结束（00 号规则 19：Step 返回时资源预留不得引用终态计划）。
         /// 数值<strong>追加在末尾</strong>：它进入快照与事件，不得重排。
         /// </summary>
-        ReservationDiscarded = 7
+        ReservationDiscarded = 7,
+        ChallengePaid = 8
     }
 
     /// <summary>肾上腺素账本错误码（进入验收与诊断；不得改名）。</summary>
@@ -106,8 +107,14 @@ namespace ProjectHero.Logic.Resources
     public sealed partial class AdrenalineLedger
     {
         private readonly AdrenalineRules _rules;
-        private readonly Dictionary<long, ReactionReservation> _reservations = new Dictionary<long, ReactionReservation>();
-        private readonly List<ActionPlanId> _orderedPlanIds = new List<ActionPlanId>();
+        private Dictionary<long, ReactionReservation> _reservations;
+        private List<ActionPlanId> _orderedPlanIds;
+
+        private void PrepareReservations()
+        {
+            _reservations ??= new Dictionary<long, ReactionReservation>();
+            _orderedPlanIds ??= new List<ActionPlanId>();
+        }
 
         public AdrenalineLedger(UnitId unitId, AdrenalineRules rules)
         {
@@ -135,7 +142,7 @@ namespace ProjectHero.Logic.Resources
                 throw new LogicDefinitionException(AdrenalineLedgerCodes.LEDGER_INVARIANT, "threshold battles start with zero adrenaline");
             if (!_rules.UseHealthThresholds && _rules.UseCombatValuesV05 && initialAvailable > _rules.MaxAvailablePerCycle)
                 throw new LogicDefinitionException(AdrenalineLedgerCodes.LEDGER_INVARIANT, "initial stock exceeds cap");
-            if (AvailableAdrenaline != 0 || CycleId != 0L || _reservations.Count != 0)
+            if (AvailableAdrenaline != 0 || CycleId != 0L || ReservationCount != 0)
                 throw new LogicDefinitionException(AdrenalineLedgerCodes.LEDGER_INVARIANT,
                     "ledger already initialized for unit " + UnitId.Value.ToString(CultureInfo.InvariantCulture));
             AvailableAdrenaline = initialAvailable;
@@ -147,27 +154,47 @@ namespace ProjectHero.Logic.Resources
 
         public int AvailableAdrenaline { get; private set; }
 
+        internal string PayChallenge(int fee)
+        {
+            if (AvailableAdrenaline < fee) return AdrenalineLedgerCodes.INSUFFICIENT_ADRENALINE;
+            int before = AvailableAdrenaline;
+            AvailableAdrenaline -= fee;
+            Changed?.Invoke(new AdrenalineLedgerChange(UnitId, CycleId, AdrenalineChangeKind.ChallengePaid,
+                before, AvailableAdrenaline, null, fee));
+            return null;
+        }
+
+        internal void CreditCancelledChallenge(int fee)
+        {
+            int before = AvailableAdrenaline;
+            AvailableAdrenaline = checked(before + fee);
+            Changed?.Invoke(new AdrenalineLedgerChange(UnitId, CycleId, AdrenalineChangeKind.Accrued,
+                before, AvailableAdrenaline, null, fee));
+        }
+
         public int ReservedAdrenaline
         {
             get
             {
+                if (_reservations == null) return 0;
                 int total = 0;
                 foreach (KeyValuePair<long, ReactionReservation> pair in _reservations) total += pair.Value.Amount;
                 return total;
             }
         }
 
-        public int ReservationCount => _reservations.Count;
+        public int ReservationCount => _reservations?.Count ?? 0;
 
         /// <summary>该计划当前持有的预留（不存在时返回 null）。</summary>
         public AdrenalineReservationEntry ReservationOf(ActionPlanId planId)
-            => _reservations.TryGetValue(planId.Value, out ReactionReservation reservation)
+            => _reservations != null && _reservations.TryGetValue(planId.Value, out ReactionReservation reservation)
                 ? new AdrenalineReservationEntry(planId.Value, reservation.Amount, reservation.CycleId)
                 : null;
 
         /// <summary>按 <c>ActionPlanId</c> 升序的预留明细快照。</summary>
         public IReadOnlyList<AdrenalineReservationEntry> BuildReservationSnapshots()
         {
+            if (ReservationCount == 0) return Array.Empty<AdrenalineReservationEntry>();
             var ordered = new List<ActionPlanId>(_orderedPlanIds);
             ordered.Sort((a, b) => a.Value.CompareTo(b.Value));
             var result = new List<AdrenalineReservationEntry>(ordered.Count);
@@ -191,11 +218,12 @@ namespace ProjectHero.Logic.Resources
         {
             if (!planId.IsValid) return AdrenalineLedgerCodes.LEDGER_INVARIANT;
             if (cost <= 0) return AdrenalineLedgerCodes.COST_INVALID;
-            if (_reservations.ContainsKey(planId.Value)) return AdrenalineLedgerCodes.DUPLICATE_RESERVATION;
+            if (_reservations != null && _reservations.ContainsKey(planId.Value)) return AdrenalineLedgerCodes.DUPLICATE_RESERVATION;
             if (cost > AvailableAdrenaline) return AdrenalineLedgerCodes.INSUFFICIENT_ADRENALINE;
 
             int before = AvailableAdrenaline;
             AvailableAdrenaline -= cost;
+            PrepareReservations();
             _reservations[planId.Value] = new ReactionReservation(cost, CycleId);
             _orderedPlanIds.Add(planId);
             Changed?.Invoke(new AdrenalineLedgerChange(
@@ -206,7 +234,7 @@ namespace ProjectHero.Logic.Resources
         /// <summary>SourceImpactTick：删除预留并视为已消费（幂等：没有预留时是无操作）。</summary>
         public void ConsumeAtTrigger(ActionPlanId planId)
         {
-            if (!_reservations.TryGetValue(planId.Value, out ReactionReservation reservation)) return;
+            if (_reservations == null || !_reservations.TryGetValue(planId.Value, out ReactionReservation reservation)) return;
             RemoveReservation(planId);
             Changed?.Invoke(new AdrenalineLedgerChange(
                 UnitId, CycleId, AdrenalineChangeKind.Consumed,
@@ -219,7 +247,7 @@ namespace ProjectHero.Logic.Resources
         /// </summary>
         public void ReleaseForSourceThreatCancelled(ActionPlanId planId)
         {
-            if (!_reservations.TryGetValue(planId.Value, out ReactionReservation reservation)) return;
+            if (_reservations == null || !_reservations.TryGetValue(planId.Value, out ReactionReservation reservation)) return;
             RemoveReservation(planId);
 
             if (reservation.CycleId == CycleId)
@@ -247,7 +275,7 @@ namespace ProjectHero.Logic.Resources
         /// </summary>
         public void DiscardReservation(ActionPlanId planId)
         {
-            if (!_reservations.TryGetValue(planId.Value, out ReactionReservation reservation)) return;
+            if (_reservations == null || !_reservations.TryGetValue(planId.Value, out ReactionReservation reservation)) return;
             RemoveReservation(planId);
             Changed?.Invoke(new AdrenalineLedgerChange(
                 UnitId, CycleId, AdrenalineChangeKind.ReservationDiscarded,
@@ -281,7 +309,8 @@ namespace ProjectHero.Logic.Resources
                     throw new LogicDefinitionException(AdrenalineLedgerCodes.LEDGER_INVARIANT, "negative damage facts");
                 long requested = checked((long)facts.TotalFinalDamageDealtQ10 * 2L + (long)facts.TotalFinalDamageReceivedQ10 * 3L);
                 int capacity = checked(_rules.MaxAvailablePerCycle - ReservedAdrenaline - AvailableAdrenaline);
-                if (capacity < 0) throw new LogicDefinitionException(AdrenalineLedgerCodes.LEDGER_INVARIANT, "stock exceeds cap");
+                // A cancelled challenge transfers its full fee even when the recipient is already at the ordinary accrual cap.
+                if (capacity <= 0) return;
                 int credited = (int)Math.Min(requested, capacity);
                 if (credited == 0) return;
                 int previous = AvailableAdrenaline;
@@ -319,8 +348,8 @@ namespace ProjectHero.Logic.Resources
         {
             int before = AvailableAdrenaline;
             AvailableAdrenaline = 0;
-            _reservations.Clear();
-            _orderedPlanIds.Clear();
+            _reservations?.Clear();
+            _orderedPlanIds?.Clear();
             Changed?.Invoke(new AdrenalineLedgerChange(
                 UnitId, CycleId, AdrenalineChangeKind.BattleEndCleared, before, 0, null, 0));
         }

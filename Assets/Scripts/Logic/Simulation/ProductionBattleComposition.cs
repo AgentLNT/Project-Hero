@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ProjectHero.Logic.AI;
 using ProjectHero.Logic.Definitions;
 using ProjectHero.Logic.Ids;
@@ -20,15 +21,134 @@ namespace ProjectHero.Logic.Simulation
         private readonly HashSet<long> _playerUnits = new HashSet<long>();
         private readonly Dictionary<long, float> _speed = new Dictionary<long, float>();
         private BattleSimulation _simulation;
+        private readonly Dictionary<UnitId, int> _initiative = new();
+        public InitiativeRound Round { get; private set; }
+        internal int NextMember { get; private set; }
+        private long[] _roundOrder = Array.Empty<long>();
+        private readonly List<FormationLock> _locks = new();
+        internal IReadOnlyList<FormationLock> Locks => _locks.AsReadOnly();
+
+        internal string LockFormation(WindowCommandPayload command, WindowId expectedWindow)
+        {
+            var window = _simulation.CurrentTurnWindow;
+            if (Round == null || window == null || window.WindowId != expectedWindow || !window.IsAcceptingSubmissions)
+                return TurnWindowCodes.STALE_OR_CLOSED_WINDOW;
+            var actor = command.Actor;
+            if (!window.Owns(actor)) return TurnWindowCodes.NO_SUBMISSION_AUTHORITY;
+            if (!_simulation.LogicGrid.TryGetAnchor(actor, out var origin)) return "FORMATION_ACTOR_UNAVAILABLE";
+            var occupied = new HashSet<long>(_locks.Where(l => l.RoundNumber == Round.Number + 1)
+                .SelectMany(l => l.Group.Members));
+            if (occupied.Contains(actor.Value)) return "FORMATION_ALREADY_LOCKED";
+            var near = new List<(long Id, long Distance)>();
+            foreach (var member in _initiative.Keys)
+            {
+                if (member == actor || occupied.Contains(member.Value) || !_simulation.LogicGrid.TryGetAnchor(member, out var pos)) continue;
+                long distance = InitiativeRounds.Distance(origin, pos);
+                if (distance <= 8) near.Add((member.Value, distance));
+            }
+            bool duel = command.WindowKind == WindowCommandKind.Challenge;
+            long[] members;
+            int fee = 0;
+            if (duel)
+            {
+                if (!near.Any(m => m.Id == command.Target.Value) || !_simulation.AreHostile(actor, command.Target))
+                    return "CHALLENGE_TARGET_UNAVAILABLE";
+                members = new[] { actor.Value, command.Target.Value };
+                var error = _simulation.PayChallenge(actor, out fee);
+                if (error != null) return error;
+            }
+            else
+            {
+                if (near.Count < 2) return "FORMATION_NEEDS_TWO";
+                members = new[] { actor.Value }.Concat(near.OrderBy(m => m.Distance).ThenBy(m => m.Id).Take(2).Select(m => m.Id)).ToArray();
+            }
+            _locks.Add(new FormationLock(new InitiativeGroup(Array.AsReadOnly(members), 0, duel), fee, Round.Number + 1));
+            return null;
+        }
+
+        private InitiativeRound BuildNextRound()
+        {
+            var members = new List<InitiativeMember>();
+            foreach (var entry in _initiative)
+                if (_simulation.LogicGrid.TryGetAnchor(entry.Key, out var position))
+                    members.Add(new InitiativeMember(entry.Key.Value, position, entry.Value));
+            return members.Count == 0 ? null : InitiativeRounds.Build(members, _encounter.FormationRadius, Round,
+                _locks.Select(l => l.Group).ToArray());
+        }
+
+        // Check the scheduled opening before the pre-command death phase removes the participants.
+        internal FormationLock DuelDueAtOpen(long tick)
+        {
+            if (_simulation.CurrentTurnWindow != null || tick <= _simulation.WindowManager.LastClosedAtTick ||
+                !_locks.Any(l => l.Group.Duel)) return null;
+            long owner = _roundOrder.Skip(NextMember).FirstOrDefault(id => _simulation.LogicGrid.TryGetAnchor(new UnitId(id), out _));
+            int round = Round?.Number ?? 0;
+            if (owner == 0)
+            {
+                var next = BuildNextRound();
+                if (next == null) return null;
+                owner = next.Groups[0].Members[0];
+                round = next.Number;
+            }
+            return _locks.Find(l => l.RoundNumber == round && l.Group.Duel && l.Group.Members.Contains(owner));
+        }
+
+        internal void ResolveDeaths(IReadOnlyDictionary<long, UnitId> killers, FormationLock opening = null)
+        {
+            for (int i = _locks.Count - 1; i >= 0; i--)
+            {
+                var pending = _locks[i];
+                var ids = pending.Group.Members;
+                if (ids.All(id => _simulation.LogicGrid.TryGetAnchor(new UnitId(id), out _))) continue;
+                _locks.RemoveAt(i);
+                if (!pending.Group.Duel || pending == opening) continue;
+                foreach (long id in ids)
+                {
+                    if (!killers.TryGetValue(id, out var killer) || !killer.IsValid || ids.Contains(killer.Value)) continue;
+                    var survivor = new UnitId(ids.First(other => other != id));
+                    if (_simulation.LogicGrid.TryGetAnchor(survivor, out _))
+                        _simulation.QueueCancelledChallenge(survivor, new UnitId(id), pending.Fee);
+                }
+            }
+        }
+
+        // An AI fork only schedules windows. Do not create nested AI controllers, observers,
+        // or a concurrent command source. Mutable schedule collections belong to this fork.
+        internal ProductionBattleComposition(ProductionBattleComposition source)
+        {
+            _encounter = source._encounter;
+            _order.AddRange(source._order);
+            _playerUnits.UnionWith(source._playerUnits);
+            foreach (var pair in source._speed) _speed.Add(pair.Key, pair.Value);
+            foreach (var pair in source._initiative) _initiative.Add(pair.Key, pair.Value);
+            Assembly = new BattleSimulationAssembly(turnWindowSchedule: this);
+        }
+
+        internal void CopyRoundTo(ProductionBattleComposition other)
+        {
+            other.Round = Round;
+            other.NextMember = NextMember;
+            other._roundOrder = _roundOrder;
+            other._locks.AddRange(_locks);
+        }
         public BattleSimulationAssembly Assembly { get; }
         public IReadOnlyList<AiControllerLogic> AiControllers => _ai.AsReadOnly();
 
         public ProductionBattleComposition(BattleDefinition definition, EncounterDefinitionId encounterId, BattleRuntimeInputs inputs,
             StepPhaseTimingRecorder phaseTiming = null)
+            : this(definition, encounterId, inputs, phaseTiming, null) { }
+
+        // A preview's simulation can take ownership of this fresh initialization. The composition
+        // reads its bindings only and never retains the mutable counters or faction resolver.
+        internal ProductionBattleComposition(BattleDefinition definition, BattleInitializationResult initial)
+            : this(definition, initial.EncounterId, initial.RuntimeInputs, null, initial) { }
+
+        private ProductionBattleComposition(BattleDefinition definition, EncounterDefinitionId encounterId, BattleRuntimeInputs inputs,
+            StepPhaseTimingRecorder phaseTiming, BattleInitializationResult initial)
         {
             _encounter = definition.FindEncounter(encounterId);
             if (_encounter?.TurnSubmission == null) throw new LogicDefinitionException("PRODUCTION_TURN_SUBMISSION_MISSING", encounterId.Value);
-            var initial = BattleInitializer.BuildInitialState(definition, encounterId, inputs);
+            initial ??= BattleInitializer.BuildInitialState(definition, encounterId, inputs);
             var playerUnits = _playerUnits;
             foreach (var binding in _encounter.Controllers)
             {
@@ -44,6 +164,7 @@ namespace ProjectHero.Logic.Simulation
                 if (unit.Traits.Control == UnitControl.Passive) continue;
                 UnitId id = initial.SlotToUnitId[slot.SlotId];
                 _order.Add(id);
+                _initiative[id] = unit.Initiative;
                 speed.Add(id.Value, unit.ActionSpeed);
             }
             _order.Sort((a, b) =>
@@ -72,6 +193,7 @@ namespace ProjectHero.Logic.Simulation
         {
             if (definition.Traits.Control == UnitControl.Passive) return;
             _order.Add(id); _speed.Add(id.Value, definition.ActionSpeed);
+            _initiative[id] = definition.Initiative;
             foreach (var binding in _encounter.Controllers)
                 if (binding.ControllerId == controller && binding.SourceKind == CommandSourceKind.Player)
                     _playerUnits.Add(id.Value);
@@ -97,6 +219,31 @@ namespace ProjectHero.Logic.Simulation
             if (_simulation == null || _simulation.IsEnded || _simulation.CurrentTurnWindow != null) return null;
             var manager = _simulation.WindowManager;
             if (tick <= manager.LastClosedAtTick) return null;
+            if (_encounter.FormationRadius > 0)
+            {
+                while (true)
+                {
+                    if (NextMember >= _roundOrder.Length)
+                    {
+                        var next = BuildNextRound();
+                        if (next == null) return null;
+                        Round = next;
+                        _locks.RemoveAll(l => !l.Group.Duel || l.RoundNumber < Round.Number);
+                        _roundOrder = Round.Groups.SelectMany(group => group.Members).ToArray();
+                        NextMember = 0;
+                    }
+                    var owner = new UnitId(_roundOrder[NextMember++]);
+                    if (!_simulation.LogicGrid.TryGetAnchor(owner, out _)) continue;
+                    var duel = _locks.Find(l => l.RoundNumber == Round.Number && l.Group.Duel && l.Group.Members.Contains(owner.Value));
+                    UnitId partner = default;
+                    if (duel != null)
+                    {
+                        _locks.Remove(duel);
+                        partner = new UnitId(_roundOrder[NextMember++]);
+                    }
+                    return new WindowOpenRequest(owner, _encounter.TurnSubmission.WindowDurationTicks, partner);
+                }
+            }
             // The latest closed window is already captured in the authoritative window history.
             // Advance from its actual owner; skipped dead slots must not cause repeated turns.
             int first = manager.LastClosedWindowId == 0 ? 0

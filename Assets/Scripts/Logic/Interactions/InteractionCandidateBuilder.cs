@@ -39,7 +39,9 @@ namespace ProjectHero.Logic.Interactions
         /// 构建接触候选集合。输入排列（Intent 顺序、计划表顺序、两个空间表顺序）不得改变输出：
         /// 全部查找先按稳定键排序再二分，全部输出最终按 <c>(IntentSequence)</c> / <c>ContactKey</c> 规范排序。
         /// </summary>
-        public static InteractionCandidateSet Build(ConflictGraphInput input)
+        public static InteractionCandidateSet Build(ConflictGraphInput input) => Build(input, null);
+
+        internal static InteractionCandidateSet Build(ConflictGraphInput input, ForecastInteractionWorkspace workspace)
         {
             if (input == null) throw new ArgumentNullException(nameof(input));
             if (input.Factions == null)
@@ -50,14 +52,21 @@ namespace ProjectHero.Logic.Interactions
             long tick = input.Tick;
 
             InteractionPlanFacts[] plans = CanonicalPlans(input.Plans);
-            UnitOccupancy[] before = CanonicalUnits(input.UnitsBefore, "before");
-            UnitOccupancy[] after = CanonicalUnits(input.UnitsAfter, "after");
-            ValidateSameUnitSets(before, after);
+            UnitOccupancy[] before = CanonicalUnits(input.UnitsBefore, "before", workspace?.Before);
+            UnitOccupancy[] after = ReferenceEquals(input.UnitsBefore, input.UnitsAfter)
+                ? before : CanonicalUnits(input.UnitsAfter, "after", workspace?.After);
+            if (workspace != null)
+            {
+                workspace.Before = before;
+                if (!ReferenceEquals(before, after)) workspace.After = after;
+            }
+            if (!ReferenceEquals(before, after)) ValidateSameUnitSets(before, after);
 
             CombatIntent[] nodes = EligibleNodes(input.FrozenIntents, plans, tick);
             CombatIntentContract.ValidateProducedOnce(nodes);
 
-            var contacts = new List<InteractionContact>();
+            workspace?.Contacts.Clear();
+            var contacts = workspace?.Contacts ?? new List<InteractionContact>();
 
             // ---- 1) Attack → Unit：固定 PrimaryTarget / 区域全部目标，两次空间查询的并集 ----
             for (int nodeIndex = 0; nodeIndex < nodes.Length; nodeIndex++)
@@ -81,7 +90,8 @@ namespace ProjectHero.Logic.Interactions
                     }
 
                     bool coveredBefore = before[u].IntersectsCanonical(intent.AreaPoints);
-                    bool coveredAfter = after[u].IntersectsCanonical(intent.AreaPoints);
+                    bool coveredAfter = ReferenceEquals(before[u], after[u])
+                        ? coveredBefore : after[u].IntersectsCanonical(intent.AreaPoints);
                     if (!coveredBefore && !coveredAfter) continue;
 
                     AppendUnitContacts(contacts, plans, nodeIndex, intent, targetUnitId, coveredBefore, coveredAfter, tick);
@@ -100,7 +110,8 @@ namespace ProjectHero.Logic.Interactions
             }
 
             // ---- 3) 共享目标：两个或更多攻击同 Tick 指向同一目标单位 ----
-            AppendSharedTargetContacts(contacts, nodes, before, after, input.Factions);
+            if (nodes.Length > 1)
+                AppendSharedTargetContacts(contacts, nodes, before, after, input.Factions);
 
             InteractionContact[] canonical = CanonicalContacts(contacts);
             return new InteractionCandidateSet(tick, nodes, canonical);
@@ -289,7 +300,8 @@ namespace ProjectHero.Logic.Interactions
                     if (!factions.Allows(intent.AllowedTargetRelations, intent.OwnerUnitId, targetUnitId)) continue;
 
                     bool covered = before[u].IntersectsCanonical(intent.AreaPoints)
-                                   || afterUnits[u].IntersectsCanonical(intent.AreaPoints);
+                                   || (!ReferenceEquals(before[u], afterUnits[u])
+                                       && afterUnits[u].IntersectsCanonical(intent.AreaPoints));
                     if (covered) attackers.Add(nodeIndex);
                 }
 
@@ -370,9 +382,13 @@ namespace ProjectHero.Logic.Interactions
 
         /// <summary>单位空间表按 <c>UnitId</c> 升序规范排序（重复单位以不变量错误拒绝）。</summary>
         public static UnitOccupancy[] CanonicalUnits(IReadOnlyList<UnitOccupancy> units, string phase)
+            => CanonicalUnits(units, phase, null);
+
+        private static UnitOccupancy[] CanonicalUnits(IReadOnlyList<UnitOccupancy> units, string phase,
+            UnitOccupancy[] buffer)
         {
             if (units == null || units.Count == 0) return Array.Empty<UnitOccupancy>();
-            var buffer = new List<UnitOccupancy>(units.Count);
+            var result = buffer != null && buffer.Length == units.Count ? buffer : new UnitOccupancy[units.Count];
             for (int i = 0; i < units.Count; i++)
             {
                 UnitOccupancy occupancy = units[i];
@@ -380,10 +396,9 @@ namespace ProjectHero.Logic.Interactions
                 {
                     throw new LogicDefinitionException(InteractionCodes.CONTACT_INPUT_INVALID, "unit=null@" + phase);
                 }
-                buffer.Add(occupancy);
+                result[i] = occupancy;
             }
 
-            UnitOccupancy[] result = buffer.ToArray();
             Array.Sort(result, (a, b) => a.UnitId.Value.CompareTo(b.UnitId.Value));
             for (int i = 1; i < result.Length; i++)
             {

@@ -719,6 +719,57 @@ namespace ProjectHero.Logic.Tests
         /// （两个攻击命中同一目标但彼此区域不相交时被拆成两组）。
         /// </summary>
         [Test]
+        public void DodgeBetweenDisjointAttacksKeepsBothEdgesAndUnchangedBystander()
+        {
+            var left = Attack(1, 1, 1);
+            var right = Attack(2, 2, 2, anchor: G(-40, 0));
+            var plans = new[] { AttackFacts(1, 1), AttackFacts(2, 2), DodgeFacts(9, 3, Tick) };
+            var stationary = UnitAt(4, AiController2, left, 1);
+            var before = new[] { UnitAt(3, AiController, left, 0), stationary };
+            var after = new[] { UnitAt(3, AiController, right, 0), stationary };
+
+            var graph = BuildGraph(new[] { right, left }, plans, before, after);
+            Assert.That(graph.Groups.Single().NodeCount, Is.EqualTo(2));
+            Assert.That(graph.Contacts.Count, Is.EqualTo(4));
+            Assert.That(graph.FindContact(Key(ContactType.SharedTarget, 1, 1, 2, 2, 3)), Is.Not.Null);
+            var exit = graph.FindContact(Key(ContactType.AttackDodge, 1, 1, 3, 9, 3));
+            var enter = graph.FindContact(Key(ContactType.AttackDodge, 2, 2, 3, 9, 3));
+            Assert.That(exit.CoveredBefore && !exit.CoveredAfter, Is.True);
+            Assert.That(!enter.CoveredBefore && enter.CoveredAfter, Is.True);
+            var hit = graph.Contacts.Single(c => c.Type == ContactType.AttackTarget);
+            Assert.That(hit.TargetUnitId, Is.EqualTo(U(4)));
+            Assert.That(hit.CoveredBefore && hit.CoveredAfter, Is.True);
+
+            // 首次读取在输入被替换后，且与全新占位、反向输入构出的文本逐字一致。
+            after[1] = UnitAt(4, AiController2, left, 1);
+            var independent = BuildGraph(new[] { left, right }, plans.Reverse(), before.Reverse(), after.Reverse());
+            after[0] = before[0];
+            Assert.That(graph.CanonicalText, Is.EqualTo(independent.CanonicalText));
+            Assert.That(graph.CanonicalText, Is.SameAs(graph.CanonicalText));
+        }
+
+        [Test]
+        public void SimultaneousClashAndSharedTargetsPreservePrimaryRestrictionAndAllGroups()
+        {
+            var a = Attack(1, 1, 1);
+            var b = Attack(2, 2, 2, policy: TargetPolicy.PrimaryTargetOnly, primary: 3);
+            var isolated = Attack(3, 5, 3, anchor: G(-40, 0));
+            var intents = new[] { isolated, b, a };
+            var plans = new[] { AttackFacts(1, 1), AttackFacts(2, 2), AttackFacts(3, 5) };
+            var units = new[] { UnitAt(3, AiController, a, 0), UnitAt(4, AiController2, a, 1) };
+            var graph = ConflictGraphBuilder.Build(new ConflictGraphInput(
+                Tick, intents, plans, units, units, BuildResolver()));
+
+            Assert.That(graph.Groups.Select(g => g.NodeCount), Is.EqualTo(new[] { 2, 1 }));
+            Assert.That(graph.Contacts.Count(c => c.Type == ContactType.AttackAttack), Is.EqualTo(1));
+            Assert.That(graph.Contacts.Single(c => c.Type == ContactType.SharedTarget).TargetUnitId, Is.EqualTo(U(3)));
+            Assert.That(graph.Contacts.Count(c => c.Type == ContactType.AttackTarget), Is.EqualTo(3));
+            var copied = units.Select(u => Unit(u.UnitId.Value, u.ControllerId, u.OccupiedTriangles.ToArray()));
+            Assert.That(graph.CanonicalText, Is.EqualTo(
+                BuildGraph(intents.Reverse(), plans.Reverse(), units, copied.Reverse()).CanonicalText));
+        }
+
+        [Test]
         public void SharedTargetAttacksEnterOneConflictGroup()
         {
             // 两个攻击的区域相隔很远（4 格间距，平移 2 后仍不相交），但都覆盖单位 3。

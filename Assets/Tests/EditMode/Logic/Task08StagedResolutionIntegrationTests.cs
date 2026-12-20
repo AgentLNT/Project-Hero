@@ -434,6 +434,67 @@ namespace ProjectHero.Logic.Tests
             Assert.That(replay.IsComplete, Is.True, replay.Deviation?.ToString());
         }
 
+        [TestCase(0, 3, 15000, GridDirection.East)]
+        [TestCase(0, 3, 9000, GridDirection.East)]
+        [TestCase(2, 3, 15000, GridDirection.East)]
+        [TestCase(0, 4, 15000, GridDirection.NorthWest)]
+        public void FlankPreviewMatchesCommittedPush(int delay, int offset, int flankImpact, GridDirection expected)
+        {
+            var baseline = BuildDefinition();
+            var attack = baseline.Actions.Single();
+            var push = ((AttackPayloadSpec)attack.Payload) with
+                { ControlEffects = AttackControlEffects.Displacement, ScalarImpactUnits = 12000 };
+            var wing = new UnitId(3);
+            var wingSlot = Slot("wing");
+            var pattern = new AttackPatternSpec(new AttackPatternId("attack.pattern.flank"),
+                Enumerable.Range(0, GridDirectionInfo.DirectionCount).Select(i => new DirectionalTriangleSet(
+                    (GridDirection)i, new[] { new TrianglePoint(14, 1, 1) })).ToArray());
+            var follow = attack with
+            {
+                ActionSpecId = Spec("action.flank"),
+                Timing = new AttackTimingSpec(5 + delay, AttackRecoveryTicks),
+                Payload = push with { ScalarImpactUnits = flankImpact, MomentumDirectionOffsetSteps = offset, Pattern = pattern }
+            };
+            var encounter = baseline.Encounters.Single();
+            var definition = baseline with
+            {
+                Rules = BattleRules.WalkingDisplacementV2 with { UseExplicitControlEffects = true, ScalarImpact = new ScalarImpactRules() },
+                Actions = new[] { attack with { Payload = push }, follow },
+                ActionSets = new[] { baseline.ActionSets.Single() with { ActionSpecIds = new[] { attack.ActionSpecId, follow.ActionSpecId } } },
+                AttackPatterns = baseline.AttackPatterns.Append(pattern).ToArray(),
+                Encounters = new[] { encounter with
+                {
+                    Slots = encounter.Slots.Append(encounter.Slots[0] with { SlotId = wingSlot, InitialPosition = new GridPoint(-8, 0) }).ToArray(),
+                    Controllers = new[] { new ControllerBinding(Player, CommandSourceKind.Player, new[] { Slot("hero"), Slot("monster"), wingSlot }) }
+                } }
+            };
+            using var sim = BattleSimulation.Create(definition, EncounterId, Inputs);
+            var rig = new Rig { Sim = sim, PlayerEntry = sim.CommandIngress.FindEntry(Player) };
+            sim.WindowManager.ScheduleWindow(0, Hero, 4);
+            sim.WindowManager.ScheduleWindow(4, wing, WindowDuration);
+            StepOnce(rig, 0);
+            var first = new AddOrdinaryPlanOperation(1, Hero, attack.ActionSpecId, 1, default, Monster, GridDirection.East, null);
+            StepOnce(rig, 1, new CommandRequest(1, new ScheduleEditScope(sim.ScheduleRevision, sim.CurrentTurnWindow.WindowId),
+                new ScheduleEditPayload(new[] { first })));
+            for (int tick = 2; tick <= 4; tick++) StepOnce(rig, tick);
+            var second = new AddOrdinaryPlanOperation(2, wing, follow.ActionSpecId, 6, default, Monster, GridDirection.East, null);
+            var preview = sim.HudPreviewFor(Player).PreviewSpatialResults(new[] { second });
+            Assert.That(preview.RejectionCode, Is.Null);
+            var arrow = preview.DisplacementStarts.Single(s => s.TemporaryPlanKeys.Contains(2));
+            StepOnce(rig, 5);
+            StepOnce(rig, 6, new CommandRequest(6, new ScheduleEditScope(sim.ScheduleRevision, sim.CurrentTurnWindow.WindowId),
+                new ScheduleEditPayload(new[] { second })));
+            for (int tick = 7; tick < ImpactTick + delay; tick++) StepOnce(rig, tick);
+            var step = StepOnce(rig, ImpactTick + delay);
+            var actual = step.Events.Events.OfType<ForcedDisplacementStartedEvent>().Single();
+            Assert.That(actual.Motion.Direction, Is.EqualTo(expected));
+            Assert.That(actual.Motion.RemainingMomentumUnits, Is.EqualTo(Math.Max(12000, flankImpact)));
+            Assert.That(arrow.Direction, Is.EqualTo(actual.Motion.Direction));
+            Assert.That(arrow.From, Is.EqualTo(actual.From));
+            Assert.That(arrow.TargetUnitId, Is.EqualTo(Monster.Value));
+            Assert.That(arrow.Tick, Is.EqualTo(actual.Tick));
+        }
+
         [Test]
         public void ADefenderPushedIntoAnExistingThreatCanBlockTheFollowUp()
         {

@@ -86,7 +86,12 @@ namespace ProjectHero.Logic.Snapshots
         bool IsOpen,
         bool IsAcceptingSubmissions,
         int CloseReason,
-        long ClosedAtTick = -1);
+        long ClosedAtTick = -1)
+    {
+        public long Partner { get; init; }
+        public bool OwnerSealed { get; init; }
+        public bool PartnerSealed { get; init; }
+    }
 
     /// <summary>窗口管理器快照。<see cref="CurrentWindowId"/> = 0 表示当前没有打开窗口。</summary>
     public sealed record TurnWindowManagerSnapshot(
@@ -102,8 +107,11 @@ namespace ProjectHero.Logic.Snapshots
     {
         public static TurnWindowManagerSnapshot None()
             => new TurnWindowManagerSnapshot(0L, -1L, 0L, 0L, Array.Empty<TurnWindowSnapshot>());
+        public ProjectHero.Logic.Turns.InitiativeRound Round { get; init; }
+        public int NextRoundMember { get; init; }
+        public IReadOnlyList<ProjectHero.Logic.Turns.FormationLock> FormationLocks { get; init; }
     }
-    public sealed record ScheduledWindowSnapshot(long TargetTick, long OwnerUnitId, int DurationTicks);
+    public sealed record ScheduledWindowSnapshot(long TargetTick, long OwnerUnitId, int DurationTicks, long Partner = 0);
 
     /// <summary>并发行动授权快照（任务 07 扩展版本化内部状态）。</summary>
     public sealed record ConcurrentActionSnapshot(bool HasActiveAuthorization, long WindowId, long PlayerUnitId)
@@ -757,6 +765,22 @@ namespace ProjectHero.Logic.Snapshots
             }
 
             encoder.WriteInt64(WindowManager.CurrentWindowId);
+            if (WindowManager.Round is { } round)
+            {
+                encoder.WriteInt32(round.Number).WriteInt32(WindowManager.NextRoundMember).WriteInt32(round.Groups.Count);
+                encoder.WriteInt32(WindowManager.FormationLocks.Count);
+                foreach (var pending in WindowManager.FormationLocks)
+                {
+                    encoder.WriteInt32(pending.RoundNumber).WriteInt32(pending.Fee).WriteBool(pending.Group.Duel);
+                    encoder.WriteInt32(pending.Group.Members.Count);
+                    foreach (long id in pending.Group.Members) encoder.WriteInt64(id);
+                }
+                foreach (var group in round.Groups)
+                {
+                    encoder.WriteInt64(group.Initiative).WriteInt32(group.Duel ? 1 : 0).WriteInt32(group.Members.Count);
+                    foreach (long id in group.Members) encoder.WriteInt64(id);
+                }
+            }
             encoder.WriteInt64(WindowManager.NextWindowTick);
             encoder.WriteInt64(WindowManager.NextWindowOrdinal);
             encoder.WriteInt64(WindowManager.LastClosedWindowId);
@@ -764,7 +788,10 @@ namespace ProjectHero.Logic.Snapshots
             encoder.WriteInt64(WindowManager.FrozenWindowCount);
             encoder.WriteInt32(WindowManager.FutureWindows?.Count ?? 0);
             foreach (var future in WindowManager.FutureWindows ?? Array.Empty<ScheduledWindowSnapshot>())
+            {
                 encoder.WriteInt64(future.TargetTick).WriteInt64(future.OwnerUnitId).WriteInt32(future.DurationTicks);
+                if (future.Partner != 0) encoder.WriteInt64(future.Partner);
+            }
             var windows = new List<TurnWindowSnapshot>(WindowManager.Windows);
             windows.Sort((a, b) => a.WindowId.CompareTo(b.WindowId));
             encoder.WriteCount(windows.Count);
@@ -773,6 +800,7 @@ namespace ProjectHero.Logic.Snapshots
                 TurnWindowSnapshot window = windows[i];
                 encoder.WriteInt64(window.WindowId);
                 encoder.WriteInt64(window.OwnerUnitId);
+                if (window.Partner != 0) encoder.WriteInt64(window.Partner).WriteBool(window.OwnerSealed).WriteBool(window.PartnerSealed);
                 encoder.WriteInt64(window.OpenedAtTick);
                 encoder.WriteInt32(window.DurationTicks);
                 encoder.WriteInt64(window.EndTick);

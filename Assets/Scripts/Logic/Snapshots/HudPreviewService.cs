@@ -79,6 +79,7 @@ namespace ProjectHero.Logic.Snapshots
             var windows = new List<ProjectedWindow>();
             var current = _template.CurrentTurnWindow;
             if (current != null) windows.Add(new ProjectedWindow(current.OwnerUnitId.Value, current.OpenedAtTick, current.EndTick, false));
+            if (current?.Partner.IsValid == true) windows.Add(new ProjectedWindow(current.Partner.Value, current.OpenedAtTick, current.EndTick, false));
             using var world = _fork();
             long duration = world.Definition.FindEncounter(world.EncounterId).TurnSubmission?.WindowDurationTicks ?? 180;
             long limit = checked(world.Tick + duration * (Decision.VisibleUnits.Count + 3L) + 3);
@@ -90,14 +91,18 @@ namespace ProjectHero.Logic.Snapshots
                 if (idle) world.AdvanceIdleWindow(limit);
                 else
                 {
-                    Step(world);
+                    // Commit the first step normally before considering quiet intervals. The
+                    // shared forecast guard stops before window, plan and movement boundaries.
+                    if (world.Tick > Decision.Tick) world.SkipQuietForecastTicks(limit);
+                    world.StepForecast(compact: true);
                     idle = world.CanProjectIdleWindows;
                 }
                 var window = world.CurrentTurnWindow;
                 if (window == null || window.WindowId.Value == lastId) continue;
                 lastId = window.WindowId.Value;
                 windows.Add(new ProjectedWindow(window.OwnerUnitId.Value, window.OpenedAtTick, window.EndTick, true));
-                if (!_horizon.HasValue && !Controls(window.OwnerUnitId.Value)) _horizon = window.OpenedAtTick;
+                if (window.Partner.IsValid) windows.Add(new ProjectedWindow(window.Partner.Value, window.OpenedAtTick, window.EndTick, true));
+                if (!_horizon.HasValue && !Controls(window.OwnerUnitId.Value) && !Controls(window.Partner.Value)) _horizon = window.OpenedAtTick;
             }
             _windows = windows.AsReadOnly();
         }

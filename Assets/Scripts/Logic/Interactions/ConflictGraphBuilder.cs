@@ -36,11 +36,15 @@ namespace ProjectHero.Logic.Interactions
         /// 非抛出构建。上限失败时返回失败结果（含失败的组键），供上层选择整组失败而不丢边、不拆组、不截断目标。
         /// </summary>
         public static ConflictGraphBuildResult TryBuild(ConflictGraphInput input, out ConflictGraph graph)
+            => TryBuild(input, out graph, null);
+
+        internal static ConflictGraphBuildResult TryBuild(ConflictGraphInput input, out ConflictGraph graph,
+            ForecastInteractionWorkspace workspace)
         {
             graph = null;
             if (input == null) throw new ArgumentNullException(nameof(input));
 
-            InteractionCandidateSet candidates = InteractionCandidateBuilder.Build(input);
+            InteractionCandidateSet candidates = InteractionCandidateBuilder.Build(input, workspace);
 
             CombatIntent[] intents = ToArray(candidates.Nodes);
             var nodes = new ConflictNode[intents.Length];
@@ -49,8 +53,9 @@ namespace ProjectHero.Logic.Interactions
             InteractionContact[] contacts = ToArray(candidates.Contacts);
 
             // ---- 连通分量：只用 Intent↔Intent 边（节点是 Intent；锚在单个 Intent 上的叶子接触不合并分量）----
-            int[] parent = new int[nodes.Length];
-            for (int i = 0; i < parent.Length; i++) parent[i] = i;
+            workspace?.PrepareGroups(nodes.Length);
+            int[] parent = workspace?.Parent ?? new int[nodes.Length];
+            for (int i = 0; i < nodes.Length; i++) parent[i] = i;
 
             for (int i = 0; i < contacts.Length; i++)
             {
@@ -60,7 +65,7 @@ namespace ProjectHero.Logic.Interactions
             }
 
             // ---- 组划分：按升序节点扫描，组内下标天然升序、组按组键天然升序 ----
-            var groupsByRoot = new List<int>[nodes.Length];
+            var groupsByRoot = workspace?.Roots ?? new List<int>[nodes.Length];
             for (int i = 0; i < nodes.Length; i++)
             {
                 int root = Find(parent, i);
@@ -68,17 +73,19 @@ namespace ProjectHero.Logic.Interactions
                 groupsByRoot[root].Add(i);
             }
 
-            var groups = new List<ConflictGroup>();
-            for (int root = 0; root < groupsByRoot.Length; root++)
+            var groups = workspace?.Groups ?? new List<ConflictGroup>();
+            for (int root = 0; root < nodes.Length; root++)
             {
                 List<int> members = groupsByRoot[root];
-                if (members == null) continue;
+                if (members == null || members.Count == 0) continue;
 
                 int[] nodeIndices = members.ToArray();          // 升序：i 递增扫描保证
                 long groupKey = nodes[nodeIndices[0]].IntentSequence;
 
-                var groupContactKeys = new List<ContactKey>();
-                var groupTargets = new List<UnitId>();
+                var groupContactKeys = workspace?.GroupContactKeys ?? new List<ContactKey>();
+                workspace?.GroupContactKeys.Clear();
+                var groupTargets = workspace?.GroupTargets ?? new List<UnitId>();
+                workspace?.GroupTargets.Clear();
                 int edgeCount = 0;
 
                 for (int c = 0; c < contacts.Length; c++)

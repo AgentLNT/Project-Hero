@@ -96,7 +96,7 @@ namespace ProjectHero.Logic.Interactions
         private readonly ConflictNode[] _nodes;
         private readonly InteractionContact[] _contacts;
         private readonly ConflictGroup[] _groups;
-        private readonly string _canonicalText;
+        private string _canonicalText;
 
         internal ConflictGraph(
             long tick,
@@ -108,7 +108,6 @@ namespace ProjectHero.Logic.Interactions
             _nodes = nodes ?? Array.Empty<ConflictNode>();
             _contacts = contacts ?? Array.Empty<InteractionContact>();
             _groups = groups ?? Array.Empty<ConflictGroup>();
-            _canonicalText = BuildCanonicalText(tick, _nodes, _contacts, _groups);
         }
 
         public long Tick { get; }
@@ -128,7 +127,17 @@ namespace ProjectHero.Logic.Interactions
         /// 规范化序列化：节点 + 接触键 + 组划分的完整文本。
         /// 相同输入集合的任意排列必须得到逐字节相同的文本（排列不变性用例的抓手）。
         /// </summary>
-        public string CanonicalText => _canonicalText;
+        public string CanonicalText
+        {
+            get
+            {
+                // AI 推演通常不读取诊断文本。仅从本图冻结的输入生成，不访问实时战场。
+                string cached = System.Threading.Volatile.Read(ref _canonicalText);
+                if (cached != null) return cached;
+                string text = BuildCanonicalText(Tick, _nodes, _contacts, _groups);
+                return System.Threading.Interlocked.CompareExchange(ref _canonicalText, text, null) ?? text;
+            }
+        }
 
         /// <summary>节点下标查询（按计划 ID）。</summary>
         public int NodeIndexOf(ActionPlanId actionPlanId)

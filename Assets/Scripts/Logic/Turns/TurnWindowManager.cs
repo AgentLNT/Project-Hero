@@ -11,7 +11,7 @@ using ProjectHero.Logic.Snapshots;
 namespace ProjectHero.Logic.Turns
 {
     /// <summary>一份只读的窗口排程请求（待打开窗口；拥有者死亡时按稳定顺序跳过）。</summary>
-    public sealed record ScheduledTurnWindowRequest(UnitId OwnerUnitId, int DurationTicks);
+    public sealed record ScheduledTurnWindowRequest(UnitId OwnerUnitId, int DurationTicks, UnitId Partner = default);
 
     /// <summary>
     /// 打开窗口所需的只读世界事实（由模拟装配方提供，管理器自身不持有单位状态）。
@@ -98,10 +98,13 @@ namespace ProjectHero.Logic.Turns
             foreach (KeyValuePair<long, TurnWindow> entry in _pendingArchive)
             {
                 TurnWindow window = entry.Value;
-                var payload = new CanonicalEncoder().BeginDomain("FrozenWindowLedger.v5")
+                var encoder = new CanonicalEncoder().BeginDomain("FrozenWindowLedger.v5")
                     .WriteInt64(entry.Key).WriteInt64(window.OwnerUnitId.Value).WriteInt64(window.OpenedAtTick)
                     .WriteInt32(window.DurationTicks).WriteInt64(window.ClosedAtTick)
-                    .WriteInt32((int)(window.CloseReason ?? TurnWindowCloseReason.Expired)).ToArray();
+                    .WriteInt32((int)(window.CloseReason ?? TurnWindowCloseReason.Expired));
+                if (window.Partner.IsValid)
+                    encoder.WriteInt64(window.Partner.Value).WriteBool(window.OwnerSealed).WriteBool(window.PartnerSealed);
+                var payload = encoder.ToArray();
                 window.FreezeForHistory();
                 FrozenWindowCount = checked(FrozenWindowCount + 1);
                 candidates.Add(new HistoryArchiveCandidate(tick, HistoryRecordKind.WindowLedger,
@@ -115,9 +118,13 @@ namespace ProjectHero.Logic.Turns
         {
             var result = new List<ScheduledWindowSnapshot>();
             foreach (var bucket in _futureSchedule)
-                foreach (var request in bucket.Value) result.Add(new ScheduledWindowSnapshot(bucket.Key, request.OwnerUnitId.Value, request.DurationTicks));
+                foreach (var request in bucket.Value)
+                    result.Add(new ScheduledWindowSnapshot(bucket.Key, request.OwnerUnitId.Value, request.DurationTicks, request.Partner.Value));
             result.Sort((a, b) => { int tick = a.TargetTick.CompareTo(b.TargetTick); if (tick != 0) return tick;
-                int owner = a.OwnerUnitId.CompareTo(b.OwnerUnitId); return owner != 0 ? owner : a.DurationTicks.CompareTo(b.DurationTicks); });
+                int owner = a.OwnerUnitId.CompareTo(b.OwnerUnitId);
+                if (owner != 0) return owner;
+                int duration = a.DurationTicks.CompareTo(b.DurationTicks);
+                return duration != 0 ? duration : a.Partner.CompareTo(b.Partner); });
             return result.AsReadOnly();
         }
 
@@ -249,7 +256,7 @@ namespace ProjectHero.Logic.Turns
         }
 
         /// <summary>排定一个未来 Tick 的窗口（同一个 Tick 可以被多次排定；打开时按稳定键取第一个可打开者）。</summary>
-        public void ScheduleWindow(long tick, UnitId ownerUnitId, int durationTicks)
+        public void ScheduleWindow(long tick, UnitId ownerUnitId, int durationTicks, UnitId partner = default)
         {
             if (tick < 0L)
                 throw new LogicDefinitionException(TurnWindowCodes.WINDOW_INVARIANT,
@@ -262,7 +269,7 @@ namespace ProjectHero.Logic.Turns
                 bucket = new List<ScheduledTurnWindowRequest>();
                 _futureSchedule[tick] = bucket;
             }
-            bucket.Add(new ScheduledTurnWindowRequest(ownerUnitId, durationTicks));
+            bucket.Add(new ScheduledTurnWindowRequest(ownerUnitId, durationTicks, partner));
             RefreshNextWindowTick();
         }
 
@@ -274,7 +281,7 @@ namespace ProjectHero.Logic.Turns
         {
             WindowOpenRequest request = schedule?.TryOpenDue(tick);
             if (request == null) return false;
-            ScheduleWindow(tick, request.OwnerUnitId, request.DurationTicks);
+            ScheduleWindow(tick, request.OwnerUnitId, request.DurationTicks, request.Partner);
             return true;
         }
 
@@ -311,11 +318,12 @@ namespace ProjectHero.Logic.Turns
 
                 // 顺序契约：先递增个人周期并清零 Available，再创建窗口区间。
                 OwnerCycleResetSink?.Invoke(request.OwnerUnitId, tick);
+                if (request.Partner.IsValid) OwnerCycleResetSink?.Invoke(request.Partner, tick);
 
                 _nextWindowOrdinal++;
                 var window = new TurnWindow(
                     _allocateWindowId != null ? _allocateWindowId() : new WindowId(_nextWindowOrdinal),
-                    request.OwnerUnitId, tick, request.DurationTicks);
+                    request.OwnerUnitId, tick, request.DurationTicks, request.Partner);
                 CurrentWindow = window;
                 WindowOpenedSink?.Invoke(window, tick);
                 return window;
@@ -345,7 +353,9 @@ namespace ProjectHero.Logic.Turns
         {
             TurnWindow window = CurrentWindow;
             if (window == null || !window.IsOpen) return;
-            if (window.OwnerUnitId != unitId) return;
+            if (!window.Owns(unitId)) return;
+            if (window.Partner.IsValid && _world.IsUnitAliveForWindow(
+                unitId == window.Partner ? window.OwnerUnitId : window.Partner)) return;
             window.RequestClose(TurnWindowCloseReason.OwnerDied);
         }
 
@@ -448,7 +458,7 @@ namespace ProjectHero.Logic.Turns
     ///
     /// 它<strong>只</strong>描述"谁、打开多久"，不携带任何计划、Intent 或 Reservation。
     /// </summary>
-    public sealed record WindowOpenRequest(UnitId OwnerUnitId, int DurationTicks);
+    public sealed record WindowOpenRequest(UnitId OwnerUnitId, int DurationTicks, UnitId Partner = default);
 
     /// <summary>
     /// 窗口命令处理的只读上下文（由模拟方在阶段 6 装配，禁用"生产者自报身份"）。

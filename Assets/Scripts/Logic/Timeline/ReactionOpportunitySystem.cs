@@ -10,9 +10,7 @@ using ProjectHero.Logic.Grid;
 using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Snapshots;
 using ProjectHero.Logic.Determinism;
-using ProjectHero.Logic.Replay;
 using System.Globalization;
-using System.Text;
 
 namespace ProjectHero.Logic.Timeline
 {
@@ -252,6 +250,7 @@ namespace ProjectHero.Logic.Timeline
         /// <summary>事件发射端口（装配方接到 <c>LogicEventOutbox.Emit</c>）。未注入时事件只进内部缓冲。</summary>
         public Action<Func<long, LogicEvent>> EventSink { get; set; }
         internal Func<UnitId, bool> IsDefenderInForcedDisplacement { get; set; }
+        internal Func<UnitId, ActionType, long, string> CheckReactionAdmission { get; set; }
         public const string DefenderInForcedDisplacement = "REACTION_DEFENDER_IN_FORCED_DISPLACEMENT";
 
         /// <summary>预留释放通知接收方（任务 07）。</summary>
@@ -319,6 +318,9 @@ namespace ProjectHero.Logic.Timeline
         /// Full immutable payloads preserve options and closure/trigger provenance.
         /// </summary>
         public IReadOnlyList<HistoryArchiveCandidate> CollectFrozenBindingCandidates(long tick)
+            => CollectFrozenBindingCandidates(tick, false);
+
+        internal IReadOnlyList<HistoryArchiveCandidate> CollectFrozenBindingCandidates(long tick, bool deferEncoding)
         {
             if (_active.Count == 0) return Array.Empty<HistoryArchiveCandidate>();
             List<HistoryArchiveCandidate> records = null;
@@ -338,12 +340,9 @@ namespace ProjectHero.Logic.Timeline
                     if (_pendingReleases[p].OpportunityId == opportunity.Id) { pending = true; break; }
                 if (pending) continue;
                 var snapshot = BuildSnapshot(opportunity);
-                var encoder = new CanonicalEncoder();
-                encoder.BeginDomain("ReactionOpportunityBinding.v4");
-                encoder.WriteBytes(Encoding.UTF8.GetBytes(ReplayEventComparison.CanonicalValue(snapshot)));
-                if (records == null) records = new List<HistoryArchiveCandidate>();
-                records.Add(new HistoryArchiveCandidate(tick, HistoryRecordKind.ReactionOpportunityBinding,
-                    opportunity.Id.Value.ToString(CultureInfo.InvariantCulture), encoder.ToArray(), HistorySealProof.Sealed));
+                records ??= new List<HistoryArchiveCandidate>();
+                records.Add(HistoryArchiveCandidate.FromSnapshot(tick, HistoryRecordKind.ReactionOpportunityBinding,
+                    opportunity.Id.Value.ToString(CultureInfo.InvariantCulture), "ReactionOpportunityBinding.v4", snapshot, deferEncoding));
                 _frozen.Add(opportunity.Id.Value, snapshot);
                 _active.RemoveAt(i);
             }
@@ -501,6 +500,7 @@ namespace ProjectHero.Logic.Timeline
                 requestedStartTick, commandTick, out long start, out long duration);
             long end = error == null ? checked(start + duration) : start;
             long hardEnd = checked(opportunity.SourceImpactTick + 1);
+            if (error == null) error = CheckReactionAdmission?.Invoke(opportunity.DefenderUnitId, spec.Type, start);
             ActorLane lane = _authority.FindLane(opportunity.DefenderUnitId);
             long? yield = null;
             if (error == null && lane != null)
@@ -625,6 +625,8 @@ namespace ProjectHero.Logic.Timeline
             string intervalError = ReactionPlanner.TryResolveReactionInterval(
                 optionSpec, opportunity.SourceImpactTick, startTick, tick, out long intervalStart, out long intervalLength);
             if (intervalError != null) return intervalError;
+            string admissionError = CheckReactionAdmission?.Invoke(defenderUnitId, optionSpec.Type, intervalStart);
+            if (admissionError != null) return admissionError;
 
             // 任务 07 裁定 A（放宽接受侧，使 MovementOriginInvalidatedByDodge 在生产路径可达）：
             // Dodge 的固定反应区间**允许**覆盖"它自己在 SourceImpactTick 会失效掉的后续 Editable 移动族"。

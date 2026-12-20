@@ -75,6 +75,29 @@ namespace ProjectHero.Authoring.Tests
             Assert.That(decision.Behavior.Ordinary.PlanId, Is.Zero); Assert.That(decision.Behavior.Ordinary.Cursor, Is.Zero);
         }
         [Test]
+        public void TeammateReceiptsAndCompletionAreTrackedOutsideTheirWindow()
+        {
+            var d = FormalAiBaseline.Build(BattleDefinitionFixture.Definition, AiPolicyKind.SustainedOffense,
+                AiExecutionKind.SingleCommand, true, false);
+            using var sim = ProductionBattleComposition.Create(d, d.Encounters[0].EncounterId, new BattleRuntimeInputs(31, 10));
+            sim.Step(0, sim.CommandIngress.FreezeTick(0));
+            var context = QuietContext(sim) with { ControlledUnits = new[] { new UnitId(1), new UnitId(2) } };
+            var feedback = new Feedback();
+            var team = AiBehaviorMemory.Empty with { ActiveUnitId = 2,
+                Teammates = new[] { new AiUnitTasks(1, new AiBehaviorTask(1, 0, 7), new AiBehaviorTask(1, 0, 8)) } };
+            var running = AiBehaviorTree.Tick(context, 31, AiPolicyKind.SustainedOffense, team, feedback, 9).Behavior;
+            Assert.That(feedback.ReadCount, Is.EqualTo(2));
+            Assert.That(running.Ordinary.Cursor, Is.Zero);
+            Assert.That(running.Reaction.Cursor, Is.Zero);
+            Assert.That(running.Teammates.Single().Ordinary.PlanId, Is.EqualTo(7));
+            Assert.That(running.Teammates.Single().Reaction.PlanId, Is.EqualTo(8));
+            feedback.State = ActionPlanState.Completed;
+            var done = AiBehaviorTree.Tick(context, 31, AiPolicyKind.SustainedOffense, running, feedback, 9).Behavior;
+            Assert.That(done.Teammates.Single().Ordinary.Status, Is.EqualTo(AiBehaviorStatus.Success));
+            Assert.That(done.Teammates.Single().Reaction.Status, Is.EqualTo(AiBehaviorStatus.Success));
+            Assert.That(feedback.ReadCount, Is.EqualTo(2));
+        }
+        [Test]
         public void ResponsePriorityStillAcknowledgesOrdinarySubmission()
         {
             var d = FormalAiBaseline.Build(BattleDefinitionFixture.Definition, AiPolicyKind.SustainedOffense, AiExecutionKind.SingleCommand, true, false);

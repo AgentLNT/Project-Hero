@@ -157,13 +157,22 @@ namespace ProjectHero.Logic.Commands
         // Value 0 is retired; the gateway rejects it and it must never be reused.
 
         /// <summary>在其他单位窗口期间激活一次并发行动（费用来自权威定义）。</summary>
-        ActivateConcurrentAction = 1
+        ActivateConcurrentAction = 1,
+        ForceFormation = 2,
+        Challenge = 3,
+        CommitDuel = 4
     }
 
     /// <summary>窗口载荷：并发激活。要求 <see cref="WindowCommandScope"/>。</summary>
-    public sealed record WindowCommandPayload(WindowCommandKind WindowKind) : ICommandPayload
+    public sealed record WindowCommandPayload(WindowCommandKind WindowKind, UnitId Actor = default, UnitId Target = default) : ICommandPayload
     {
         public CommandScopeKind Kind => CommandScopeKind.Window;
+        private readonly IReadOnlyList<ScheduleEditOperation> _duelPlan;
+        public IReadOnlyList<ScheduleEditOperation> DuelPlan
+        {
+            get => _duelPlan;
+            init => _duelPlan = value == null ? null : new List<ScheduleEditOperation>(value).AsReadOnly();
+        }
     }
 
     /// <summary>高阶反应种类（首版只有这两种；它们的 SourceImpactTick 只能由规则推导）。</summary>

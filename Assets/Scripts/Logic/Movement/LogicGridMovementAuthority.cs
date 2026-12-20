@@ -402,10 +402,7 @@ namespace ProjectHero.Logic.Movement
             for (int i = 0; i < candidatePlans.Count; i++)
             {
                 ActionPlan plan = candidatePlans[i];
-                if (plan == null) continue;
-                if (!plan.IsOrdinaryMove) continue;
-                if (!plan.IsEditable) continue;
-                if (!plan.Destination.HasValue) continue;
+                if (!IsEditableMove(plan)) continue;
                 if (!seen.Add(plan.ActionPlanId.Value)) continue;
                 candidates.Add(plan);
             }
@@ -511,8 +508,16 @@ namespace ProjectHero.Logic.Movement
             return _grid.TryGetAnchor(owner, out GridPoint anchor) ? anchor : default;
         }
 
+        private static bool IsEditableMove(ActionPlan plan)
+            => plan != null && plan.IsOrdinaryMove && plan.IsEditable && plan.Destination.HasValue;
+
         public string ValidateMovementSpacePreview(IReadOnlyList<ActionPlan> candidatePlans, long revision, long tick)
         {
+            // Include existing lane plans affected by the edit, even when adding only an attack.
+            int first = 0;
+            while (first < candidatePlans.Count && !IsEditableMove(candidatePlans[first])) first++;
+            if (first == candidatePlans.Count) return null;
+
             var detached = new LogicGridMovementAuthority(_grid.CopyForPreview(), _authority, CostRules, SearchRules);
             foreach (var pair in _segments) detached._segments.Add(pair.Key, pair.Value);
             var copies = new List<ActionPlan>(candidatePlans.Count);

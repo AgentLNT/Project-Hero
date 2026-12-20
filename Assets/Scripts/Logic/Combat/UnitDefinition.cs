@@ -42,10 +42,18 @@ namespace ProjectHero.Logic.Combat
         CombatAttributesV05 CombatAttributes = null)
     {
         public int? ScalarControlResistanceUnits { get; init; }
+        public int BaseInitiative { get; init; }
+        public int InitiativeTraining { get; init; }
+        public int Initiative => checked(BaseInitiative + InitiativeTraining);
         public UnitTraits Traits { get; init; }
 
         public void WriteHashComponents(CanonicalHashWriter writer)
         {
+            if (BaseInitiative != 0)
+            {
+                writer.Write("unit.base_initiative", BaseInitiative);
+                writer.Write("unit.initiative_training", InitiativeTraining);
+            }
             if (Traits != default)
             {
                 writer.Write("unit.kind", (int)Traits.Kind);
@@ -119,6 +127,9 @@ namespace ProjectHero.Logic.Combat
         /// </summary>
         public static string Validate(UnitDefinition definition)
         {
+            if (definition.BaseInitiative < 0 || definition.BaseInitiative > 5 || definition.InitiativeTraining < 0
+                || definition.InitiativeTraining > int.MaxValue - definition.BaseInitiative
+                || (definition.BaseInitiative == 0 && definition.InitiativeTraining != 0)) return "UNIT_INITIATIVE_INVALID";
             if (!definition.Traits.IsValid
                 || (definition.Traits.Control == UnitControl.Passive && !string.IsNullOrEmpty(definition.ActionSetId.Value)))
                 return UnitDefinitionCodes.UNIT_TRAITS_INVALID;

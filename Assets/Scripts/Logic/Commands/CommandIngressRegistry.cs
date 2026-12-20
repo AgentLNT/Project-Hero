@@ -145,6 +145,8 @@ namespace ProjectHero.Logic.Commands
         /// </summary>
         public long CurrentTick => _currentTick;
 
+        internal bool HasFutureCommands => _buckets.Count != 0;
+
         /// <summary>
         /// <strong>设备输入与 AI 的默认投递目标 Tick</strong>（任务 09「必须产出」5）。
         ///

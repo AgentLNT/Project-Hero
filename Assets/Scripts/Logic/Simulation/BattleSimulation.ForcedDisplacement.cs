@@ -41,7 +41,7 @@ namespace ProjectHero.Logic.Simulation
                     request.ControlResistanceUnits, checked(tick + stepTicks), stepTicks, request.ConflictGroupKey,
                     request.SourcePlanId)
                 {
-                    AdrenalineSourceUnitId = _definition.AdrenalineRules.UseHealthThresholds
+                    AdrenalineSourceUnitId = _definition.AdrenalineRules.UseHealthThresholds || _encounter.FormationRadius > 0
                         ? _scheduleAuthority.Registry.Find(request.SourcePlanId)?.OwnerUnitId ?? default : default
                 };
 
@@ -144,6 +144,8 @@ namespace ProjectHero.Logic.Simulation
             int applied = (int)Math.Min(raw, Math.Max(0, unit.HealthQ10));
             int before = unit.HealthQ10;
             ((IResolutionDamageApplier)this).ApplyDamageQ10(unit.UnitId, applied);
+            if (_encounter.FormationRadius > 0 && applied > 0 && unit.HealthQ10 <= 0)
+                _lethalSources[unit.UnitId.Value] = contact.AdrenalineSourceUnitId;
             _outbox.Emit(sequence => new WallImpactDamageEvent(contact.Tick, sequence, unit.UnitId,
                 contact.Sequence, raw, applied, unit.HealthQ10, contact.ConflictGroupKey, contact.SourcePlanId));
             if (_definition.AdrenalineRules.UseHealthThresholds && applied > 0)

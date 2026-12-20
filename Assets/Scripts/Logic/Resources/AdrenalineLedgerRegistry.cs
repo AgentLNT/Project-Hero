@@ -28,11 +28,15 @@ namespace ProjectHero.Logic.Resources
     public sealed class AdrenalineLedgerRegistry : IAdrenalineLedgerPort
     {
         private readonly AdrenalineRules _rules;
-        private readonly List<AdrenalineLedger> _ordered = new List<AdrenalineLedger>();
-        private readonly Dictionary<long, AdrenalineLedger> _byUnit = new Dictionary<long, AdrenalineLedger>();
+        private readonly List<AdrenalineLedger> _ordered;
+        private readonly Dictionary<long, AdrenalineLedger> _byUnit;
 
-        public AdrenalineLedgerRegistry(AdrenalineRules rules)
+        public AdrenalineLedgerRegistry(AdrenalineRules rules) : this(rules, 0) { }
+
+        internal AdrenalineLedgerRegistry(AdrenalineRules rules, int capacity)
         {
+            _ordered = new List<AdrenalineLedger>(capacity);
+            _byUnit = new Dictionary<long, AdrenalineLedger>(capacity);
             _rules = rules ?? throw new ArgumentNullException(nameof(rules));
         }
 

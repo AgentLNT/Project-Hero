@@ -98,6 +98,7 @@ namespace ProjectHero.Editor
                 input.sourceFingerprint = fingerprint; input.contentFingerprint = content;
                 input.seed = unchecked((long)source.RuntimeInputs.InitialRngSeed); input.metaResource = source.RuntimeInputs.InitialMetaResource;
                 var comp = new ProductionBattleComposition(d, source.EncounterId, source.RuntimeInputs);
+                foreach (var controller in comp.AiControllers) controller.FullDefenseDiagnostics = true;
                 using var sim = BattleSimulation.Create(d, source.EncounterId, source.RuntimeInputs, comp.Assembly); comp.Attach(sim);
                 var recorder = new ReplayRecorder(sim); var metrics = new Metrics(sim.CurrentSnapshot);
                 string path = Root + "/cases/" + input.Id;
@@ -181,6 +182,7 @@ namespace ProjectHero.Editor
             using var player = new ReplayPlayer(d, h =>
             {
                 comp = new ProductionBattleComposition(d, h.EncounterId, h.RuntimeInputs);
+                foreach (var controller in comp.AiControllers) controller.FullDefenseDiagnostics = true;
                 var sim = BattleSimulation.Create(d, h.EncounterId, h.RuntimeInputs, comp.Assembly); comp.Attach(sim); return sim;
             });
             player.Load(replay); player.Play();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ProjectHero.Logic.Actions;
+using ProjectHero.Logic.Combat;
 using ProjectHero.Logic.Commands;
 using ProjectHero.Logic.Determinism;
 using ProjectHero.Logic.Ids;
@@ -16,13 +17,28 @@ namespace ProjectHero.Logic.AI
     // Each channel owns its cursor; responding never cancels an ordinary combat plan.
     public sealed record AiBehaviorTask(int Cursor = 0, long RequestTick = -1, long ProducerOrdinal = 0,
         long PlanId = 0, AiBehaviorStatus Status = AiBehaviorStatus.Failure, string Reason = "IDLE", long PredecessorPlanId = 0);
+    public sealed record AiUnitTasks(long UnitId, AiBehaviorTask Ordinary, AiBehaviorTask Reaction);
     public sealed record AiBehaviorMemory(AiBehaviorTask Ordinary, AiBehaviorTask Reaction)
     {
         public static AiBehaviorMemory Empty => new AiBehaviorMemory(new AiBehaviorTask(), new AiBehaviorTask());
+        // Ordinary and Reaction belong to the focused unit only. Keep the single-unit wire format.
+        public long ActiveUnitId { get; init; }
+        public IReadOnlyList<AiUnitTasks> Teammates { get; init; } = Array.Empty<AiUnitTasks>();
         public void Encode(CanonicalEncoder encoder)
         {
             encoder.WriteString(AiBehaviorTree.Version);
             Write(Ordinary); Write(Reaction);
+            if (Teammates.Count != 0)
+            {
+                encoder.WriteString(AiBehaviorTree.TeamVersion);
+                encoder.WriteInt64(ActiveUnitId);
+                encoder.WriteInt32(Teammates.Count);
+                foreach (var member in Teammates)
+                {
+                    encoder.WriteInt64(member.UnitId);
+                    Write(member.Ordinary); Write(member.Reaction);
+                }
+            }
             void Write(AiBehaviorTask task)
             {
                 encoder.WriteInt32(task.Cursor); encoder.WriteInt64(task.RequestTick);
@@ -65,27 +81,61 @@ namespace ProjectHero.Logic.AI
     public static class AiBehaviorTree
     {
         public const string Version = "utility-behavior-tree-v1";
+        public const string TeamVersion = "utility-per-unit-tasks-v2";
         public static AiDecision Tick(AiDecisionContext context, ulong seed, AiPolicyKind policy,
             AiBehaviorMemory memory, IAiExecutionFeedback feedback, long nextProducerOrdinal)
         {
             if (feedback == null) throw new LogicDefinitionException("AI_EXECUTION_FEEDBACK_MISSING");
-            // Utility and opt-in engagement goals propose commands; the tree owns their real lifecycle.
-            var proposed = AiTacticalPolicy.Decide(context, seed, policy);
+            // Consume every pending receipt at its delivery boundary, including units outside the new window.
+            string reason = null;
             var ordinary = memory.Ordinary; var reaction = memory.Reaction;
-            var selectedEvaluation = proposed.Evaluations.FirstOrDefault(e => e.Chosen);
-            CommandRequest selected = null;
-            string reason = proposed.NoSelectionReason;
-            bool reactionChosen = selectedEvaluation?.IsReaction == true;
-            // Consume both channels' receipts before priority arbitration: an urgent response must
-            // not leave an ordinary acknowledgement unread until its per-Tick receipt has expired.
+            var active = memory.ActiveUnitId;
+            if (active == 0 && context.ControlledUnits.Count > 0) active = context.ControlledUnits[0].Value;
             BindReceipt(ref ordinary); BindReceipt(ref reaction);
             CompleteReadyTask(ref ordinary); CompleteReadyTask(ref reaction);
+            List<AiUnitTasks> team = null;
+            if (context.ControlledUnits.Count > 1 || memory.Teammates.Count > 0)
+            {
+                team = new List<AiUnitTasks>(context.ControlledUnits.Count);
+                foreach (var member in memory.Teammates)
+                {
+                    var action = member.Ordinary; var defense = member.Reaction;
+                    BindReceipt(ref action); BindReceipt(ref defense);
+                    CompleteReadyTask(ref action); CompleteReadyTask(ref defense);
+                    team.Add(new AiUnitTasks(member.UnitId, action, defense));
+                }
+                foreach (var id in context.ControlledUnits)
+                    if (id.Value != active && !team.Any(m => m.UnitId == id.Value))
+                        team.Add(new AiUnitTasks(id.Value, AiBehaviorMemory.Empty.Ordinary, AiBehaviorMemory.Empty.Reaction));
+            }
+            var proposed = AiTacticalPolicy.Decide(context, seed, policy);
+            if (team != null)
+            {
+                long owner = proposed.Selected?.Scope is ReactionCommandScope scope
+                    ? context.Opportunities.First(o => o.ReactionOpportunityId == scope.ReactionOpportunityId).DefenderUnitId.Value
+                    : context.OwnWindow?.OwnerUnitId ?? active;
+                if (owner != active)
+                {
+                    int index = team.FindIndex(m => m.UnitId == owner);
+                    if (index < 0) throw new LogicDefinitionException("AI_TASK_OWNER_MISSING");
+                    var next = team[index];
+                    team[index] = new AiUnitTasks(active, ordinary, reaction);
+                    active = owner; ordinary = next.Ordinary; reaction = next.Reaction;
+                }
+                team.Sort((a, b) => a.UnitId.CompareTo(b.UnitId));
+            }
+            var selectedEvaluation = proposed.Evaluations.FirstOrDefault(e => e.Chosen);
+            CommandRequest selected = null;
+            reason = proposed.NoSelectionReason;
+            bool reactionChosen = selectedEvaluation?.IsReaction == true;
             AiBehaviorNodes.Selector(Response, Ordinary, Wait);
             var evaluations = proposed.Evaluations.Select(e => e.Chosen && selected == null
                 ? e with { Chosen = false, Reason = "TREE_WAITING_FOR_ACTUAL_RESULT" } : e).ToArray();
             return proposed with { Selected = selected, Evaluations = evaluations,
                 NoSelectionReason = selected == null ? reason : null,
-                Behavior = new AiBehaviorMemory(ordinary, reaction), Execution = AiExecutionKind.UtilityBehaviorTree,
+                Behavior = new AiBehaviorMemory(ordinary, reaction) { ActiveUnitId = active,
+                    Teammates = team == null ? Array.Empty<AiUnitTasks>() : team.AsReadOnly() },
+                Execution = AiExecutionKind.UtilityBehaviorTree,
                 UnsupportedActionIds = Unsupported(context) };
 
             AiBehaviorStatus Response()

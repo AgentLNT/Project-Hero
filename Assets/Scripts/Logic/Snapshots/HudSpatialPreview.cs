@@ -27,11 +27,14 @@ namespace ProjectHero.Logic.Snapshots
         IReadOnlyList<long> SourcePlanIds, IReadOnlyList<long> TemporaryPlanKeys);
     public sealed record ControlPreview(long Tick, long TargetUnitId, long ImpactUnits, long? RiseTick,
         IReadOnlyList<long> TemporaryPlanKeys);
+    public sealed record DisplacementStartPreview(long Tick, long TargetUnitId, GridPoint From,
+        GridDirection Direction, IReadOnlyList<long> TemporaryPlanKeys);
     public sealed record SpatialResultsPreview(string RejectionCode, long? KnownHorizonTick,
         IReadOnlyList<AttackDamagePreview> Damage, IReadOnlyList<KnockbackPreview> Knockbacks, IReadOnlyList<TimelineContactPreview> Contacts)
     {
         public IReadOnlyList<AdrenalineThresholdRewardEvent> AdrenalineRewards { get; init; } = Array.Empty<AdrenalineThresholdRewardEvent>();
         public IReadOnlyList<ControlPreview> Controls { get; init; } = Array.Empty<ControlPreview>();
+        public IReadOnlyList<DisplacementStartPreview> DisplacementStarts { get; init; } = Array.Empty<DisplacementStartPreview>();
     }
 
     public sealed partial class HudPreviewService
@@ -132,6 +135,7 @@ namespace ProjectHero.Logic.Snapshots
             var damage = new List<AttackDamagePreview>(); var knockbacks = new List<KnockbackPreview>();
             var rewards = new List<AdrenalineThresholdRewardEvent>();
             var controls = new List<ControlPreview>();
+            var starts = new List<DisplacementStartPreview>();
             if (error != null) return _spatialResults = new SpatialResultsPreview(error, KnownHorizonTick, damage.AsReadOnly(), knockbacks.AsReadOnly(), Array.Empty<TimelineContactPreview>());
             long last = world.ScheduleAuthority.Registry.ActivePlans.Where(p => p.ActionType == ActionType.Attack).Select(p => p.ImpactTick).DefaultIfEmpty(Decision.Tick).Max();
             long limit = Math.Min(KnownHorizonTick.HasValue ? KnownHorizonTick.Value - 1 : Decision.Tick + 3600, Decision.Tick + 3600);
@@ -183,7 +187,22 @@ namespace ProjectHero.Logic.Snapshots
                 foreach (var fact in result.Events.EventsInSequenceOrder)
                 {
                     if (fact is ForcedDisplacementEndedEvent ended) motions.Remove(ended.TargetUnitId.Value);
-                    if (fact is ForcedDisplacementStartedEvent started) motions[started.TargetUnitId.Value] = started.Motion;
+                    if (fact is ForcedDisplacementStartedEvent started)
+                    {
+                        motions[started.TargetUnitId.Value] = started.Motion;
+                        if (Decision.Definition.Rules.ScalarImpact?.AlignDisplacement == true)
+                        {
+                            var aggregate = world.StagedResolution?.Aggregations.FirstOrDefault(a => a.TargetUnitId == started.TargetUnitId);
+                            if (aggregate != null)
+                            {
+                                var keys = aggregate.Contacts.Where(c => c.ContributesToDisplacement && c.AfterMomentumResistanceUnits > 0)
+                                    .Select(c => c.Key.SourceActionPlanId).Distinct().Where(temporary.ContainsKey)
+                                    .Select(id => temporary[id]).ToArray();
+                                starts.Add(new DisplacementStartPreview(started.Tick, started.TargetUnitId.Value,
+                                    started.From, started.Motion.Direction, keys));
+                            }
+                        }
+                    }
                     if (fact is AdrenalineThresholdRewardEvent reward) rewards.Add(reward);
                 }
             }
@@ -191,7 +210,8 @@ namespace ProjectHero.Logic.Snapshots
                 PreviewTimelineContacts(operations, reactions).Contacts)
             {
                 AdrenalineRewards = rewards.AsReadOnly(),
-                Controls = controls.AsReadOnly()
+                Controls = controls.AsReadOnly(),
+                DisplacementStarts = starts.AsReadOnly()
             };
         }
     }

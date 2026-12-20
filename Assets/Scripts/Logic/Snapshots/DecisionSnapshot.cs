@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ProjectHero.Logic.Actions;
 using ProjectHero.Logic.Combat;
 using ProjectHero.Logic.Definitions;
@@ -276,6 +277,13 @@ namespace ProjectHero.Logic.Snapshots
 
             var publicPlans = new List<ActionPlanSnapshot>(_canonicalPlans.Count);
             var ownPlans = new List<ActionPlanSnapshot>(_canonicalPlans.Count);
+            bool showOpponent = ownWindow?.Partner > 0 && ownWindow.PartnerSealed
+                && (ownWindow.OwnerSealed || Initiative(ownWindow.OwnerUnitId) > Initiative(ownWindow.Partner));
+            int Initiative(long id)
+            {
+                var unit = VisibleUnits.First(u => u.UnitId == id);
+                return Definition.FindUnit(new UnitDefinitionId(unit.DefinitionId)).Initiative;
+            }
             for (int i = 0; i < _canonicalPlans.Count; i++)
             {
                 ActionPlanSnapshot plan = _canonicalPlans[i];
@@ -288,7 +296,8 @@ namespace ProjectHero.Logic.Snapshots
                 }
                 // "按玩法公开前"任何普通计划都不得出现在公开面——自己的也不行：
                 // 公开面是"玩法已经揭示的事实"，未公开的计划字段一个都不该由它承载。
-                if (!IsPubliclyRevealed(plan)) continue;
+                if (!IsPubliclyRevealed(plan) && !(showOpponent && plan.OwnerUnitId == ownWindow.Partner
+                    && plan.SubmittedWindowId == ownWindow.WindowId)) continue;
                 publicPlans.Add(plan);
             }
 

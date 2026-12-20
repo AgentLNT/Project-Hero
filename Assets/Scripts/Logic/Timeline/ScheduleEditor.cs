@@ -155,6 +155,7 @@ namespace ProjectHero.Logic.Timeline
         public IScheduleWindowAuthority WindowAuthority { get; set; }
 
         public ScheduleLimits Limits => _authority.Limits;
+        internal Func<ScheduleEditOperation, bool, bool> DuelEditAllowed { get; set; }
 
         /// <summary>本批已被成功事务改写的计划（只读；诊断与测试用）。</summary>
         public IReadOnlyCollection<long> BatchClaimedPlanIds => _batchClaimedPlans;
@@ -332,6 +333,10 @@ namespace ProjectHero.Logic.Timeline
                 return ScheduleEditTransactionResult.Rejected(ScheduleCodes.SCHEDULE_OPERATION_INVALID, baseRevision);
             if (operations.Count > Limits.MaxBatchOperations)
                 return ScheduleEditTransactionResult.Rejected(ScheduleCodes.SCHEDULE_BATCH_TOO_LARGE, baseRevision);
+            if (DuelEditAllowed != null)
+                foreach (var operation in operations)
+                    if (!DuelEditAllowed(operation, preview))
+                        return ScheduleEditTransactionResult.Rejected("DUEL_PLAN_SEALED", baseRevision);
             if (expectedScheduleRevision != batchBaseScheduleRevision)
                 return ScheduleEditTransactionResult.Rejected(ScheduleCodes.STALE_SCHEDULE_REVISION, baseRevision);
 
@@ -454,7 +459,8 @@ namespace ProjectHero.Logic.Timeline
             }
 
             // —— 阶段 5：求值（纯函数；预览与提交共用）——
-            ScheduleEvaluationResult evaluation = _evaluator.Evaluate(intents, touchedLanes, removedPlans);
+            LogicGridMovementPathCalculator.LastPath lastPath = default;
+            ScheduleEvaluationResult evaluation = _evaluator.Evaluate(intents, touchedLanes, removedPlans, ref lastPath);
             if (!evaluation.Succeeded)
                 return ScheduleEditTransactionResult.Rejected(evaluation.RejectionCode, baseRevision);
 
@@ -508,6 +514,8 @@ namespace ProjectHero.Logic.Timeline
                 {
                     string spaceError = spacePreview.ValidateMovementSpacePreview(spaceCandidates, baseRevision, currentTick);
                     if (spaceError != null) return ScheduleEditTransactionResult.Rejected(spaceError, baseRevision);
+                    // Only the built-in port validates on a detached grid.
+                    if (spacePreview is not LogicGridMovementAuthority) lastPath = default;
                 }
                 foreach (var item in evaluation.Evaluations)
                 {
@@ -515,7 +523,7 @@ namespace ProjectHero.Logic.Timeline
                     IReadOnlyList<GridPoint> path = Array.Empty<GridPoint>();
                     if (copy.IsOrdinaryMove && _evaluator.PathCalculator is LogicGridMovementPathCalculator calculator)
                     {
-                        var result = calculator.FindPathFor(copy, copy.StartTick, spaceCandidates);
+                        var result = calculator.FindPathFor(copy, copy.StartTick, spaceCandidates, ref lastPath);
                         if (!result.Succeeded) return ScheduleEditTransactionResult.Rejected(result.FailureCode, baseRevision);
                         path = Array.AsReadOnly(new List<GridPoint>(result.Path).ToArray());
                     }

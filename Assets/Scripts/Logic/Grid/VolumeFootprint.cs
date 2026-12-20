@@ -88,7 +88,11 @@ namespace ProjectHero.Logic.Grid
         public static IReadOnlyList<GridPoint> ResolveCells(
             IReadOnlyList<DirectionalTriangleSet> directions, GridPoint origin, GridDirection facing)
         {
-            IReadOnlyList<TrianglePoint> triangles = ResolveTriangles(directions, origin, facing);
+            return CellsFromTriangles(ResolveTriangles(directions, origin, facing));
+        }
+
+        internal static IReadOnlyList<GridPoint> CellsFromTriangles(IReadOnlyList<TrianglePoint> triangles)
+        {
             var cells = new List<GridPoint>(triangles.Count * 3);
             for (int i = 0; i < triangles.Count; i++)
             {

@@ -33,15 +33,19 @@ namespace ProjectHero.Logic.Resources
         internal void CopyPublicFactsTo(AdrenalineLedger target)
         {
             target.AvailableAdrenaline = AvailableAdrenaline; target.CycleId = CycleId;
-            foreach (var planId in _orderedPlanIds)
+            if (ReservationCount != 0)
             {
-                var reservation = _reservations[planId.Value];
-                target._reservations.Add(planId.Value, new ReactionReservation(reservation.Amount, reservation.CycleId));
-                target._orderedPlanIds.Add(planId);
+                target.PrepareReservations();
+                foreach (var planId in _orderedPlanIds)
+                {
+                    var reservation = _reservations[planId.Value];
+                    target._reservations.Add(planId.Value, new ReactionReservation(reservation.Amount, reservation.CycleId));
+                    target._orderedPlanIds.Add(planId);
+                }
             }
             target.ReceivedThresholdClaims = ReceivedThresholdClaims;
-            foreach (var claim in _dealtThresholdClaims)
-                target._dealtThresholdClaims.Add(claim.Key, claim.Value);
+            if (_dealtThresholdClaims != null)
+                target._dealtThresholdClaims = new SortedDictionary<long, int>(_dealtThresholdClaims);
         }
     }
 }
@@ -119,7 +123,9 @@ namespace ProjectHero.Logic.Turns
         {
             TurnWindow Copy(TurnWindow w)
             {
-                var copy = new TurnWindow(w.WindowId, w.OwnerUnitId, w.OpenedAtTick, w.DurationTicks);
+                var copy = new TurnWindow(w.WindowId, w.OwnerUnitId, w.OpenedAtTick, w.DurationTicks, w.Partner);
+                if (w.OwnerSealed) copy.Seal(w.OwnerUnitId);
+                if (w.PartnerSealed) copy.Seal(w.Partner);
                 if (!w.IsAcceptingSubmissions) copy.RequestClose(w.CloseReason.Value);
                 if (!w.IsOpen) copy.FinalizeClose();
                 return copy;
@@ -141,12 +147,13 @@ namespace ProjectHero.Logic.Simulation
         internal void CloseHudScheduleTransaction(ProjectHero.Logic.Timeline.ScheduleEditTransactionResult result, long tick)
         { TerminateRemovedPlans(result, tick); SyncScheduleRevision(); }
         private LogicSnapshot _hudCacheSnapshot;
+        private readonly bool _isHudCopy;
         private readonly Dictionary<ControllerId, HudPreviewService> _hudServices = new Dictionary<ControllerId, HudPreviewService>();
 
         /// <summary>Read port, available only at committed boundaries. No Step system calls this port.</summary>
         public HudPreviewService HudPreviewFor(ControllerId controller)
         {
-            if (_eventTick != _tick || (_tick >= 0 && _currentSnapshot.Tick != _tick)) throw new InvalidOperationException("HUD_REQUIRES_COMMITTED_SNAPSHOT");
+            if (_eventTick != _tick || (_tick >= 0 && CurrentSnapshot.Tick != _tick)) throw new InvalidOperationException("HUD_REQUIRES_COMMITTED_SNAPSHOT");
             if (!ReferenceEquals(_hudCacheSnapshot, _currentSnapshot))
             { _hudServices.Clear(); _hudCacheSnapshot = _currentSnapshot; }
             if (!_hudServices.TryGetValue(controller, out var service))
@@ -162,18 +169,50 @@ namespace ProjectHero.Logic.Simulation
             return service;
         }
 
-        private BattleSimulation CopyHudWorld(HashSet<long> visible, long? decisionBoundary = null)
+        private bool CanCopyForecastOccupancy(BattleSimulation copy)
         {
-            var inputs = new BattleRuntimeInputs(0, 0);
-            ProductionBattleComposition composition = _assembly.TurnWindowSchedule is ProductionBattleComposition
-                ? new ProductionBattleComposition(_definition, _encounterId, inputs) : null;
-            var copy = Create(_definition, _encounterId, inputs, new BattleSimulationAssembly(turnWindowSchedule: composition));
+            if (_logicGrid.UseTriangleOccupancy != copy._logicGrid.UseTriangleOccupancy) return false;
+            int alive = 0;
+            foreach (var unit in _units)
+            {
+                if (!unit.IsAlive) continue;
+                alive++;
+                if (!_logicGrid.MatchesOccupant(unit.UnitId, unit.Position, unit.Facing,
+                    copy._unitVolumeTables.VolumeDirectionsOf(unit.DefinitionId))) return false;
+            }
+            return alive == _logicGrid.OccupantCount;
+        }
+
+        private BattleSimulation CopyHudWorld(HashSet<long> visible, long? decisionBoundary = null,
+            DefenseBranchPoint branch = null, bool aiFork = false)
+        {
+            var initial = branch != null ? branch.Initial.ForkForPreview()
+                : BattleInitializer.BuildInitialState(_definition, _encounterId, new BattleRuntimeInputs(0, 0));
+            var production = _assembly.TurnWindowSchedule as ProductionBattleComposition;
+            bool filteredFork = aiFork && _isHudCopy && _dynamicSpawns.Count == 0;
+            // Dynamic units are registered below while rebuilding the public world. Copying
+            // their schedule as well would insert them twice.
+            bool copySchedule = filteredFork && production != null && _units.Count == initial.InitialUnits.Count
+                && _assembly.DecisionObservers.Count == 0 && _assembly.AiRuntimeStates == null;
+            var composition = copySchedule ? new ProductionBattleComposition(production)
+                : production != null ? new ProductionBattleComposition(_definition, initial) : null;
+            var assembly = copySchedule ? composition.Assembly : new BattleSimulationAssembly(turnWindowSchedule: composition);
+            var copy = new BattleSimulation(_definition, _encounterId, initial.RuntimeInputs,
+                assembly, previewInitialization: initial, aiFork: aiFork);
+            if (aiFork) copy._logicGrid.ForecastGeometry = _logicGrid.ForecastGeometry;
             composition?.Attach(copy);
             if (_displacementSolver is ProjectHero.Logic.Interactions.ForcedDisplacementSolver geometry
                 && copy._displacementSolver is ProjectHero.Logic.Interactions.ForcedDisplacementSolver targetGeometry)
                 geometry.CopyStaticGeometryTo(targetGeometry);
-            foreach (var unit in copy._units) copy._logicGrid.UnregisterUnit(unit.UnitId);
-            copy._units.Clear(); copy._unitsById.Clear();
+            // BuildUnitSnapshots replaces changed records without mutating its prior projection.
+            // Reuse only data from the already sanitized attack, never the live world's projection.
+            if (branch != null) copy._unitProjection = _unitProjection;
+            bool copiedOccupancy = filteredFork && CanCopyForecastOccupancy(copy);
+            if (copiedOccupancy)
+            {
+                _logicGrid.CopyOccupancyTo(copy._logicGrid);
+                if (branch != null) copy._dodgeRelocation.SeedSpaceUnits(branch.SpaceUnits);
+            }
             foreach (var source in _units)
             {
                 var unit = new UnitRuntimeState { UnitId = source.UnitId, DefinitionId = source.DefinitionId,
@@ -193,9 +232,11 @@ namespace ProjectHero.Logic.Simulation
                 }
                 _adrenaline.Find(unit.UnitId).CopyPublicFactsTo(copy._adrenaline.Find(unit.UnitId));
                 if (!unit.IsAlive) { copy._notifiedLifecycleUnitIds.Add(unit.UnitId.Value); continue; }
+                if (copiedOccupancy) continue;
                 var directions = copy._unitVolumeTables.VolumeDirectionsOf(unit.DefinitionId);
                 string error = directions == null ? copy._logicGrid.RegisterUnitWithPointFootprint(unit.UnitId, unit.Position, unit.Facing)
-                    : copy._logicGrid.RegisterUnit(unit.UnitId, unit.Position, unit.Facing, directions);
+                    // Reuse only the published footprint, never pending destinations or reservations.
+                    : copy._logicGrid.RegisterUnit(unit.UnitId, unit.Position, unit.Facing, directions, _logicGrid);
                 if (error != null) throw new LogicDefinitionException(error);
             }
             foreach (var source in _scheduleAuthority.Registry.ActivePlans)
@@ -207,6 +248,7 @@ namespace ProjectHero.Logic.Simulation
             _dodgeRelocation.CopyVisibleDestinationsTo(copy._dodgeRelocation, visible);
             _reactionSystem.CopyVisibleOpportunitiesTo(copy._reactionSystem, visible);
             _windowManager.CopyPublicWindowsTo(copy._windowManager);
+            production?.CopyRoundTo(composition);
             _concurrentAction.CopyPublicAuthorizationTo(copy._concurrentAction);
             _buffSystem.CopyPublicEffectsTo(copy._buffSystem);
             // Independent counters are derived solely from visible identifiers; never copy live ID/RNG/AI state.
@@ -222,7 +264,8 @@ namespace ProjectHero.Logic.Simulation
             copy._tick = boundary; copy._eventTick = boundary; copy._battleEnd = _battleEnd;
             copy._scheduleRevision = _scheduleRevision; copy._scheduleAuthority.SetRevision(_scheduleRevision);
             if (boundary >= 0) copy._ingress.FreezeTick(boundary);
-            copy._currentSnapshot = copy.BuildSnapshot(Math.Max(0, boundary));
+            copy._currentSnapshot = branch?.Snapshot ?? copy.BuildSnapshot(Math.Max(0, boundary));
+            if (branch != null) branch.Snapshot = copy._currentSnapshot;
             return copy;
         }
         internal bool HudHasRecurringWindows => _assembly.TurnWindowSchedule is ProductionBattleComposition;
@@ -231,7 +274,9 @@ namespace ProjectHero.Logic.Simulation
         internal bool CanProjectIdleWindows => HudHasRecurringWindows
             && _dynamicSpawns.Count == 0 && _windowManager.ScheduledWindowCount == 0
             && _scheduleAuthority.Registry.ActivePlans.Count == 0 && _reactionSystem.ActiveOpportunities.Count == 0
-            && _units.All(unit => unit.IsCombatEffective && unit.StateMachine.CurrentState == UnitState.Idle
+            // A fully resolved death is also stationary. Pending deaths still require an actual Step.
+            && _units.All(unit => ((unit.IsCombatEffective && unit.StateMachine.CurrentState == UnitState.Idle)
+                    || (unit.DeathProcessed && !unit.IsAlive && unit.StateMachine.CurrentState == UnitState.Dead))
                 && !unit.StateMachine.HasFiniteEndTick && unit.ForcedMotion == null && _buffSystem.ActiveEffectsOf(unit.UnitId).Count == 0)
             && EvaluateConfiguredResultCode() == null;
 

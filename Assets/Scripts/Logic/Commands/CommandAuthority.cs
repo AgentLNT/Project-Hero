@@ -207,6 +207,12 @@ namespace ProjectHero.Logic.Commands
             unitIds = new List<UnitId>(0);
             switch (payload.WindowKind)
             {
+                case WindowCommandKind.Challenge:
+                case WindowCommandKind.CommitDuel:
+                case WindowCommandKind.ForceFormation:
+                    if (!payload.Actor.IsValid) return CommandCodes.COMMAND_ISSUER_UNIT_UNRESOLVABLE;
+                    unitIds.Add(payload.Actor);
+                    return null;
                 case (WindowCommandKind)0:
                     return null;
 

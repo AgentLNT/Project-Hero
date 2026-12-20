@@ -7,8 +7,6 @@ using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Simulation;
 using ProjectHero.Logic.Snapshots;
 using ProjectHero.Logic.Definitions;
-using ProjectHero.Logic.Replay;
-using System.Text;
 
 namespace ProjectHero.Logic.Timeline
 {
@@ -27,6 +25,9 @@ namespace ProjectHero.Logic.Timeline
         }
 
         public IReadOnlyList<HistoryArchiveCandidate> CollectOrdered(long tick)
+            => CollectOrdered(tick, false);
+
+        internal IReadOnlyList<HistoryArchiveCandidate> CollectOrdered(long tick, bool deferEncoding)
         {
             IReadOnlyList<ActionPlanId> candidates = _coordinator.FrozenTickCandidates;
             if (candidates == null || candidates.Count == 0) return Array.Empty<HistoryArchiveCandidate>();
@@ -38,15 +39,8 @@ namespace ProjectHero.Logic.Timeline
                 if (plan == null || !plan.IsTerminal) continue;
 
                 var snapshot = _authority.Registry.FreezeTerminal(plan, _factions);
-                var encoder = new CanonicalEncoder();
-                encoder.BeginDomain("ActionPlanTerminal.v7");
-                encoder.WriteBytes(Encoding.UTF8.GetBytes(ReplayEventComparison.CanonicalValue(snapshot)));
-                records.Add(new HistoryArchiveCandidate(
-                    plan.TerminalTick,
-                    HistoryRecordKind.ActionPlanTerminal,
-                    ActionPlanRegistry.StableKeyOf(plan),
-                    encoder.ToArray(),
-                    HistorySealProof.Sealed));
+                records.Add(HistoryArchiveCandidate.FromSnapshot(plan.TerminalTick, HistoryRecordKind.ActionPlanTerminal,
+                    ActionPlanRegistry.StableKeyOf(plan), "ActionPlanTerminal.v7", snapshot, deferEncoding));
             }
 
             records.Sort((a, b) => a.CompareCanonical(b));

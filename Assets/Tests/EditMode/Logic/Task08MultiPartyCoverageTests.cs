@@ -9,6 +9,7 @@ using ProjectHero.Logic.Damage;
 using ProjectHero.Logic.Events;
 using ProjectHero.Logic.Grid;
 using ProjectHero.Logic.Ids;
+using ProjectHero.Logic.Interactions;
 using ProjectHero.Logic.Turns;
 
 namespace ProjectHero.Logic.Tests
@@ -19,13 +20,16 @@ namespace ProjectHero.Logic.Tests
             => d with { Encounters = d.Encounters.Select(e => e with { Controllers = e.Controllers.Select(b =>
                 b.ControllerId == Task09A2Fixture.PlayerId ? b with { ControlledSlots = b.ControlledSlots.Concat(new[] { new EncounterSlotId(slot) }).ToArray() } : b).ToArray() }).ToArray() };
 
-        internal static BattleDefinition MultiDefinition(bool clash)
+        internal static BattleDefinition MultiDefinition(bool clash, bool westCoversDestination = false)
         {
             var d = Grant(Task08DefenseCoverageTests.Definition(), "d_ally");
+            var west = westCoversDestination
+                ? new[] { new TrianglePoint(-11, 0, 1), new TrianglePoint(-11, 2, 1) }
+                : new[] { new TrianglePoint(-11, 0, 1) };
             var pattern = new AttackPatternSpec(new AttackPatternId("attack.pattern.t08.multi"), Enumerable.Range(0, 12).Select(f =>
                 new DirectionalTriangleSet((GridDirection)f, clash
                     ? new[] { new TrianglePoint(3, 0, 1), new TrianglePoint(9, 0, 1), new TrianglePoint(-3, 0, 1), new TrianglePoint(-13, 0, 1), new TrianglePoint(25, 0, 1), new TrianglePoint(-19, 0, 1) }
-                    : f == (int)GridDirection.West ? new[] { new TrianglePoint(-11, 0, 1) } : new[] { new TrianglePoint(9, 0, 1) })).ToArray());
+                    : f == (int)GridDirection.West ? west : new[] { new TrianglePoint(9, 0, 1) })).ToArray());
             d = d with { Actions = d.Actions.Select(a => a.Type == ActionType.Attack
                 ? a with { Payload = ((AttackPayloadSpec)a.Payload) with { Pattern = pattern } } : a).ToArray() };
             if (!clash)
@@ -49,8 +53,12 @@ namespace ProjectHero.Logic.Tests
         internal static long MultiImpactTick(bool clash) => clash ? 15L : 13L;
 
         internal static Task08DefenseCoverageTests.Rig Multi(bool clash)
+            => RunMulti(clash, MultiDefinition(clash), dodge: false);
+
+        private static Task08DefenseCoverageTests.Rig RunMulti(bool clash, BattleDefinition definition, bool dodge)
         {
-            var r = new Task08DefenseCoverageTests.Rig { Sim = Task09A2Fixture.NewSim(MultiDefinition(clash)) };
+            var r = new Task08DefenseCoverageTests.Rig { Sim = Task09A2Fixture.NewSim(definition) };
+            if (dodge) Task09A2Fixture.SeedAdrenaline(r.Sim, Task09A2Fixture.Monster, FrozenDesignValues.DodgeAdrenalineCost);
             var sim = r.Sim;
             var owners = clash ? new[] { Task09A2Fixture.Hero, Task09A2Fixture.Monster, Task09A2Fixture.Ally }
                 : new[] { Task09A2Fixture.Hero, Task09A2Fixture.Ally };
@@ -70,6 +78,15 @@ namespace ProjectHero.Logic.Tests
             }
             Assert.That(sim.ScheduleAuthority.Registry.ActivePlans.Select(p => p.ImpactTick).Distinct(),
                 Is.EqualTo(new[] { MultiImpactTick(clash) }), "夹具前提：各方攻击在同一 Tick 命中");
+            if (dodge)
+            {
+                var opportunity = sim.ReactionOpportunities.ActiveOpportunities
+                    .First(o => o.IsOpen && o.DefenderUnitId == Task09A2Fixture.Monster);
+                Task09A2Fixture.Submit(sim, Task09A2Fixture.AiId, Task09A2Fixture.Reaction(
+                    sim.Tick + 1, opportunity.Id, ReactionCommandKind.Dodge,
+                    new ActionSpecId(Task09A2Fixture.DodgeSpecId), Task08DefenseCoverageTests.Destination));
+                Assert.That(Task09A2Fixture.AllRejectionCodes(Task09A2Fixture.StepNext(sim)), Is.Empty);
+            }
             Task09A2Fixture.AdvanceTo(sim, MultiImpactTick(clash) - 1); r.Result = Task09A2Fixture.StepNext(sim); return r;
         }
 
@@ -93,6 +110,28 @@ namespace ProjectHero.Logic.Tests
             Assert.That(sim.LogicGrid.ReservationsOfPlanOrdered(r.Reaction.ActionPlanId), Is.Not.Empty);
             Task09A2Fixture.AdvanceTo(sim, 10); r.Result = Task09A2Fixture.StepNext(sim); return r;
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SimultaneousAttacksRecheckEachContactAfterOneDodge(bool westCoversDestination)
+        {
+            using var r = RunMulti(false, MultiDefinition(false, westCoversDestination), dodge: true);
+            var report = r.Sim.LastDodgeCommitReport;
+            var defender = Task09A2Fixture.Monster;
+            Assert.That(report.Before.Units.Single(u => u.UnitId == defender).Anchor, Is.EqualTo(Task09A2Fixture.MonsterAnchor));
+            Assert.That(report.After.Units.Single(u => u.UnitId == defender).Anchor, Is.EqualTo(Task08DefenseCoverageTests.Destination));
+            Assert.That(r.Sim.ConflictGraph.Groups.Single().NodeCount, Is.EqualTo(2));
+            Assert.That(r.Sim.ConflictGraph.Contacts.Count(c => c.Type == ContactType.SharedTarget), Is.EqualTo(1));
+            var contacts = r.Sim.StagedResolution.DodgeContacts;
+            Assert.That(contacts.Count, Is.EqualTo(2));
+            Assert.That(contacts.All(c => c.CoveredBefore && c.DestinationCommitted), Is.True);
+            Assert.That(contacts.Single(c => c.AttackerUnitId == Task09A2Fixture.Hero).Outcome, Is.EqualTo(DodgeContactOutcome.Dodged));
+            var west = contacts.Single(c => c.AttackerUnitId == Task09A2Fixture.Ally);
+            Assert.That(west.CoveredAfter, Is.EqualTo(westCoversDestination));
+            Assert.That(west.Outcome, Is.EqualTo(westCoversDestination ? DodgeContactOutcome.StillHit : DodgeContactOutcome.Dodged));
+            Assert.That(r.Result.Events.Events.OfType<DodgeResolvedEvent>().Count(), Is.EqualTo(1));
+            Assert.That(r.Result.Events.Events.OfType<DamageChannelResolvedEvent>().Count(), Is.EqualTo(westCoversDestination ? 1 : 0));
+        }
+
         [Test]
         public void ThreeWayClashTerminatesThreeRealScheduledAttacks()
         {

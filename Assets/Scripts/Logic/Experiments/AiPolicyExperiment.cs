@@ -72,6 +72,7 @@ namespace ProjectHero.Logic.Experiments
         {
             var d = Build(input); var runtime = new BattleRuntimeInputs(input.Seed, 4);
             var composition = new ProductionBattleComposition(d, CombatExperimentDefinition.Encounter, runtime);
+            foreach (var controller in composition.AiControllers) controller.FullDefenseDiagnostics = true;
             using var sim = BattleSimulation.Create(d, CombatExperimentDefinition.Encounter, runtime, composition.Assembly);
             composition.Attach(sim);
             var recorder = new ReplayRecorder(sim); var events = new List<LogicEvent>();

@@ -133,7 +133,17 @@ namespace ProjectHero.Logic.Replay
                     w.Write(0); w.Write(edit.Operations.Count);
                     foreach (var operation in edit.Operations) WriteOperation(w, operation);
                     break;
-                case WindowCommandPayload window: w.Write(1); w.Write((int)window.WindowKind); break;
+                case WindowCommandPayload window:
+                    w.Write(1); w.Write((int)window.WindowKind);
+                    if (window.WindowKind is WindowCommandKind.Challenge or WindowCommandKind.ForceFormation)
+                    { w.Write(window.Actor.Value); w.Write(window.Target.Value); }
+                    if (window.WindowKind == WindowCommandKind.CommitDuel)
+                    {
+                        w.Write(window.Actor.Value);
+                        w.Write(window.DuelPlan?.Count ?? 0);
+                        if (window.DuelPlan != null) foreach (var op in window.DuelPlan) WriteOperation(w, op);
+                    }
+                    break;
                 case ReactionCommandPayload reaction:
                     w.Write(2); w.Write((int)reaction.ReactionKind); w.Write(reaction.ReactionActionSpecId.Value); WritePoint(w, reaction.DodgeDestination); w.Write(reaction.StartTick.HasValue); if (reaction.StartTick.HasValue) w.Write(reaction.StartTick.Value); break;
                 default: throw new LogicDefinitionException("REPLAY_PAYLOAD_UNSUPPORTED", "");
@@ -160,8 +170,19 @@ namespace ProjectHero.Logic.Replay
                     payload = new ScheduleEditPayload(Array.AsReadOnly(operations)); break;
                 case 1:
                     var kind = (WindowCommandKind)r.ReadInt32();
+                    if (kind == WindowCommandKind.CommitDuel)
+                    {
+                        var actor = new UnitId(r.ReadInt64());
+                        var ops = new ScheduleEditOperation[ReadCount(r)];
+                        for (int i = 0; i < ops.Length; i++) ops[i] = ReadOperation(r);
+                        payload = new WindowCommandPayload(kind, actor) { DuelPlan = Array.AsReadOnly(ops) };
+                        break;
+                    }
                     if ((int)kind == 0) throw new LogicDefinitionException(Turns.TurnWindowCodes.WINDOW_CLOSE_NOT_PERMITTED);
-                    payload = new WindowCommandPayload(kind); break;
+                    payload = kind is WindowCommandKind.Challenge or WindowCommandKind.ForceFormation
+                        ? new WindowCommandPayload(kind, new UnitId(r.ReadInt64()), new UnitId(r.ReadInt64()))
+                        : new WindowCommandPayload(kind);
+                    break;
                 case 2: payload = new ReactionCommandPayload((ReactionCommandKind)r.ReadInt32(), new ActionSpecId(r.ReadString()), ReadPoint(r), r.ReadBoolean() ? (long?)r.ReadInt64() : null); break;
                 default: throw new LogicDefinitionException("REPLAY_PAYLOAD_UNSUPPORTED", "");
             }

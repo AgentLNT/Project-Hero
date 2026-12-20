@@ -113,7 +113,8 @@ namespace ProjectHero.Logic.Turns
             if (_cachedSnapshot != null && _cachedSnapshot.ClosedAtTick == ClosedAtTick) return _cachedSnapshot;
             return _cachedSnapshot = new TurnWindowSnapshot(WindowId.Value, OwnerUnitId.Value, OpenedAtTick,
                 DurationTicks, EndTick, IsOpen, IsAcceptingSubmissions,
-                (int)(CloseReason ?? TurnWindowCloseReason.Expired), ClosedAtTick);
+                (int)(CloseReason ?? TurnWindowCloseReason.Expired), ClosedAtTick)
+                { Partner = Partner.Value, OwnerSealed = OwnerSealed, PartnerSealed = PartnerSealed };
         }
 
         public bool IsFrozenForHistory { get; private set; }
@@ -127,13 +128,26 @@ namespace ProjectHero.Logic.Turns
             IsFrozenForHistory = true;
         }
 
-        public TurnWindow(WindowId windowId, UnitId ownerUnitId, long openedAtTick, int durationTicks)
+        public UnitId Partner { get; }
+        public bool OwnerSealed { get; private set; }
+        public bool PartnerSealed { get; private set; }
+        internal void Seal(UnitId actor)
+        {
+            if (actor == OwnerUnitId) OwnerSealed = true;
+            else if (actor == Partner) PartnerSealed = true;
+            _cachedSnapshot = null;
+        }
+        public bool IsSealed(UnitId actor) => actor == OwnerUnitId ? OwnerSealed : PartnerSealed;
+        public bool Owns(UnitId id) => id == OwnerUnitId || (Partner.IsValid && id == Partner);
+
+        public TurnWindow(WindowId windowId, UnitId ownerUnitId, long openedAtTick, int durationTicks, UnitId partner = default)
         {
             if (durationTicks <= 0)
                 throw new LogicDefinitionException(TurnWindowCodes.WINDOW_INVARIANT,
                     "duration=" + durationTicks.ToString(CultureInfo.InvariantCulture));
             WindowId = windowId;
             OwnerUnitId = ownerUnitId;
+            Partner = partner;
             OpenedAtTick = openedAtTick;
             DurationTicks = durationTicks;
             EndTick = checked(openedAtTick + durationTicks);

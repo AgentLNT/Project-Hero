@@ -93,6 +93,7 @@ namespace ProjectHero.Logic.Combat
         DamageTagMask RequiredActionTag = DamageTagMask.None, bool ConservativeGuardRounding = false)
     {
         public AttackControlEffects ControlEffects { get; init; } = AttackControlEffects.All;
+        public long SourceStartTick { get; init; }
     }
 
     /// <summary>目标侧聚合输入（被动抵抗来自目标定义；控制阻力已量化一次）。</summary>
@@ -103,6 +104,8 @@ namespace ProjectHero.Logic.Combat
         IReadOnlyList<TargetContact> Contacts)
     {
         public bool UseScalarImpact { get; init; }
+        public bool AlignDisplacement { get; init; } = true;
+        public GridDirection? ActiveDisplacementDirection { get; init; }
         public bool CanReceiveControl { get; init; } = true;
     }
 
@@ -257,10 +260,9 @@ namespace ProjectHero.Logic.Combat
             long resultantY = 0L;
             var interruptByAttack = input.UseScalarImpact ? new Dictionary<long, long>() : null;
             var knockdownByAttack = input.UseScalarImpact ? new Dictionary<long, long>() : null;
-            long largestDisplacement = 0;
-            GridDirection displacementDirection = default;
+            TargetContact firstPush = null;
+            long firstPushImpact = 0;
             long displacementPlanId = 0;
-            bool conflictingDirections = false;
 
             for (int c = 0; c < contacts.Count; c++)
             {
@@ -311,19 +313,15 @@ namespace ProjectHero.Logic.Combat
 
                 DirectionVectorQ10 vector = MomentumRuleTable.DirectionVectorQ10(contact.IncomingDirection);
                 bool movesTarget = (contact.ControlEffects & AttackControlEffects.Displacement) != 0;
-                if (movesTarget && input.UseScalarImpact && afterMomentum > 0)
+                if (movesTarget && input.UseScalarImpact && input.AlignDisplacement
+                    && !input.ActiveDisplacementDirection.HasValue && afterMomentum > 0)
                 {
-                    if (afterMomentum > largestDisplacement)
+                    if (firstPush == null || contact.SourceStartTick < firstPush.SourceStartTick
+                        || (contact.SourceStartTick == firstPush.SourceStartTick && (afterMomentum > firstPushImpact
+                            || (afterMomentum == firstPushImpact && contact.Key.SourceActionPlanId < firstPush.Key.SourceActionPlanId))))
                     {
-                        largestDisplacement = afterMomentum;
-                        displacementDirection = contact.IncomingDirection;
-                        displacementPlanId = contact.Key.SourceActionPlanId;
-                        conflictingDirections = false;
-                    }
-                    else if (afterMomentum == largestDisplacement)
-                    {
-                        conflictingDirections |= displacementDirection != contact.IncomingDirection;
-                        displacementPlanId = Math.Min(displacementPlanId, contact.Key.SourceActionPlanId);
+                        firstPush = contact;
+                        firstPushImpact = afterMomentum;
                     }
                 }
                 else if (movesTarget && !input.UseScalarImpact)
@@ -388,9 +386,10 @@ namespace ProjectHero.Logic.Combat
             long resultantMomentumUnits;
             if (input.UseScalarImpact)
             {
-                direction = displacementDirection;
-                hasDirection = largestDisplacement > 0 && !conflictingDirections;
-                resultantMomentumUnits = hasDirection ? largestDisplacement : 0;
+                GridDirection? reference = input.AlignDisplacement
+                    ? input.ActiveDisplacementDirection ?? firstPush?.IncomingDirection : null;
+                (direction, resultantMomentumUnits, displacementPlanId) = SelectScalarDisplacement(resolutions, reference);
+                hasDirection = resultantMomentumUnits > 0;
                 DirectionVectorQ10 vector = MomentumRuleTable.DirectionVectorQ10(direction);
                 resultantX = checked(vector.X * resultantMomentumUnits);
                 resultantY = checked(vector.Y * resultantMomentumUnits);
@@ -438,6 +437,36 @@ namespace ProjectHero.Logic.Combat
             };
         }
 
+        private static (GridDirection, long, long) SelectScalarDisplacement(
+            IReadOnlyList<TargetContactResolution> contacts, GridDirection? reference)
+        {
+            GridDirection direction = default;
+            int largestImpact = 0;
+            long sourcePlanId = 0;
+            bool tiedAcrossDirections = false;
+            foreach (var contact in contacts)
+            {
+                int impact = contact.AfterMomentumResistanceUnits;
+                if (!contact.ContributesToDisplacement || impact <= 0 || impact < largestImpact) continue;
+                GridDirection aligned = reference.HasValue
+                    && MomentumRuleTable.MinimalRingDistance(reference.Value, contact.IncomingDirection) <= 3
+                    ? reference.Value : contact.IncomingDirection;
+                if (impact > largestImpact)
+                {
+                    largestImpact = impact;
+                    direction = aligned;
+                    sourcePlanId = contact.Key.SourceActionPlanId;
+                    tiedAcrossDirections = false;
+                }
+                else
+                {
+                    tiedAcrossDirections |= aligned != direction;
+                    sourcePlanId = Math.Min(sourcePlanId, contact.Key.SourceActionPlanId);
+                }
+            }
+            return tiedAcrossDirections ? (direction, 0L, 0L) : (direction, largestImpact, sourcePlanId);
+        }
+
         private static void RecordControlImpact(Dictionary<long, long> byAttack, long planId, long impact, ref long total)
         {
             if (byAttack == null)
@@ -465,7 +494,7 @@ namespace ProjectHero.Logic.Combat
             AttackTagMask attackTags,
             GuardPayloadSpec guard,
             BlockPayloadSpec block,
-            AttackControlEffects controlEffects = AttackControlEffects.All)
+            AttackControlEffects controlEffects = AttackControlEffects.All, long sourceStartTick = 0)
         {
             var channelResistance = new Dictionary<DamageChannelId, int>();
             if (components != null)
@@ -512,7 +541,7 @@ namespace ProjectHero.Logic.Combat
             var requiredTag = block != null ? DamageTagMask.Blockable : guard != null ? DamageTagMask.Guardable : DamageTagMask.None;
             return new TargetContact(key, incomingDirection, incomingMomentumUnits, momentumResistance,
                 channelResistance, components, requiredTag, guard != null && block == null)
-            { ControlEffects = controlEffects };
+            { ControlEffects = controlEffects, SourceStartTick = sourceStartTick };
         }
 
         private const int TickQuantizationQ10 = MomentumQuantizer.HealthQ10PerLifePoint;

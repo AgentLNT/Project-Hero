@@ -74,7 +74,7 @@ namespace ProjectHero.Logic.Turns
             if (window.WindowId != expectedWindowId) return TurnWindowCodes.STALE_OR_CLOSED_WINDOW;
 
             // 2. 自身窗口天然持有提交权，不需要（也不允许）购买并发授权。
-            if (window.OwnerUnitId == heroUnitId) return TurnWindowCodes.PLAYER_OWNS_WINDOW;
+            if (window.Owns(heroUnitId)) return TurnWindowCodes.PLAYER_OWNS_WINDOW;
             if (IsActive) return TurnWindowCodes.ALREADY_ACTIVE;
 
             // 3. 权威费用消费（唯一来源是 ConcurrentActionDefinition）。
@@ -125,7 +125,7 @@ namespace ProjectHero.Logic.Turns
             if (window == null || !window.IsOpen || !window.IsAcceptingSubmissions) return false;
             if (window.WindowId != windowId) return false;
 
-            if (window.OwnerUnitId == unitId)
+            if (window.Owns(unitId))
                 return _windows.CanControl(issuer, unitId);
             if (!IsActive || ActiveWindowId != windowId || ActivePlayerUnitId != unitId) return false;
             return _windows.CanControl(issuer, unitId);

@@ -47,6 +47,7 @@ namespace ProjectHero.Editor
             public Fixture(BattleDefinition d, BattleSimulationSeed source, bool autonomous = false)
             {
                 Composition = new ProductionBattleComposition(d, source.EncounterId, source.RuntimeInputs);
+                foreach (var controller in Composition.AiControllers) controller.FullDefenseDiagnostics = true;
                 Sim = BattleSimulation.Create(d, source.EncounterId, source.RuntimeInputs,
                     autonomous ? Composition.Assembly : new BattleSimulationAssembly(turnWindowSchedule: Composition));
                 Composition.Attach(Sim);

@@ -42,14 +42,43 @@ namespace ProjectHero.Logic.Snapshots
             ArchivedAtTick = archivedAtTick;
             Kind = kind;
             StableKey = stableKey ?? string.Empty;
-            Payload = payload ?? Array.Empty<byte>();
+            _payload = payload ?? Array.Empty<byte>();
             Seal = seal ?? HistorySealProof.NotSealed("MISSING_SEAL_PROOF");
         }
 
         public long ArchivedAtTick { get; }
         public HistoryRecordKind Kind { get; }
         public string StableKey { get; }
-        public byte[] Payload { get; }
+        private readonly byte[] _payload;
+        private readonly object _frozen;
+        private readonly string _domain;
+        public byte[] Payload => _frozen == null ? _payload : Encode(_domain, _frozen);
+
+        // Only immutable terminal snapshots may postpone encoding. Never retain a plan,
+        // mutable opportunity, or a caller-owned byte array across forecast ticks.
+        private HistoryArchiveCandidate(long tick, HistoryRecordKind kind, string key, string domain, object frozen)
+            : this(tick, kind, key, null, HistorySealProof.Sealed)
+        {
+            _domain = domain;
+            _frozen = frozen;
+        }
+
+        internal static HistoryArchiveCandidate FromSnapshot(long tick, HistoryRecordKind kind, string key,
+            string domain, object snapshot, bool defer)
+            => defer ? new HistoryArchiveCandidate(tick, kind, key, domain, snapshot)
+                : new HistoryArchiveCandidate(tick, kind, key, Encode(domain, snapshot), HistorySealProof.Sealed);
+
+        private static byte[] Encode(string domain, object snapshot)
+        {
+            var encoder = new CanonicalEncoder();
+            encoder.BeginDomain(domain);
+            encoder.WriteBytes(System.Text.Encoding.UTF8.GetBytes(Replay.ReplayEventComparison.CanonicalValue(snapshot)));
+            return encoder.ToArray();
+        }
+
+        internal HistoryArchiveCandidate FreezeForForecast()
+            => _frozen != null ? this : new HistoryArchiveCandidate(ArchivedAtTick, Kind,
+                StableKey, (byte[])_payload.Clone(), Seal);
         public HistorySealProof Seal { get; }
 
         /// <summary>稳定排序键：<c>ArchivedAtTick -&gt; RecordKind 整数值 -&gt; StableKey(Ordinal)</c>。</summary>
@@ -264,17 +293,17 @@ namespace ProjectHero.Logic.Snapshots
         private readonly List<string> _lastSkippedReasons = new List<string>();
         private readonly HistoryAccessCounters _counters = new HistoryAccessCounters();
 
-        public HistoryArchive()
+        private HistorySummary _summary = HistorySummary.Empty();
+        private List<HistoryArchiveCandidate> _pending;
+        public HistorySummary Summary
         {
-            Summary = HistorySummary.Empty();
+            get { FlushPending(); return _summary; }
         }
-
-        public HistorySummary Summary { get; private set; }
 
         public long RecordCount => Summary.RecordCount;
 
         /// <summary>访问计数的值拷贝快照（累计值；测试用 <see cref="HistoryAccessCounters.DeltaFrom"/> 取差值）。</summary>
-        public HistoryAccessCounters AccessCounters => _counters.Snapshot();
+        public HistoryAccessCounters AccessCounters { get { FlushPending(); return _counters.Snapshot(); } }
 
         /// <summary>最近一次追加中因未封条而被跳过的候选原因（诊断，不改变哈希）。</summary>
         public IReadOnlyList<string> LastSkippedReasons => _lastSkippedReasons;
@@ -283,6 +312,9 @@ namespace ProjectHero.Logic.Snapshots
         /// 追加本 Tick 已冻结的候选。空批次<strong>不读取、不复制、不哈希</strong>任何旧记录。
         /// </summary>
         public void AppendFinalizedOrdered(long tick, IReadOnlyList<HistoryArchiveCandidate> candidates)
+            => AppendFinalizedOrdered(tick, candidates, false);
+
+        internal void AppendFinalizedOrdered(long tick, IReadOnlyList<HistoryArchiveCandidate> candidates, bool defer)
         {
             _lastSkippedReasons.Clear();
             if (candidates == null || candidates.Count == 0) return;
@@ -321,15 +353,33 @@ namespace ProjectHero.Logic.Snapshots
                     throw new ProjectHero.Logic.LogicDefinitionException(HISTORY_RECORD_DUPLICATE, canonicalKey);
             }
 
-            ulong digest = Summary.DigestValue;
-            long index = Summary.RecordCount;
+            // Reserve keys immediately, including across batches that have not been read.
+            _canonicalKeys.UnionWith(batchKeys);
+            if (defer)
+            {
+                _pending ??= new List<HistoryArchiveCandidate>();
+                foreach (var item in accepted) _pending.Add(item.FreezeForForecast());
+                return;
+            }
+            FlushPending();
+            Materialize(accepted);
+        }
+
+        private void FlushPending()
+        {
+            if (_pending == null || _pending.Count == 0) return;
+            Materialize(_pending);
+            _pending.Clear();
+        }
+
+        private void Materialize(List<HistoryArchiveCandidate> accepted)
+        {
+            ulong digest = _summary.DigestValue;
+            long index = _summary.RecordCount;
             for (int i = 0; i < accepted.Count; i++)
             {
                 HistoryArchiveCandidate candidate = accepted[i];
                 index++;
-                string canonicalKey = CanonicalKeyOf(candidate);
-
-                _canonicalKeys.Add(canonicalKey);
 
                 // 归档总是做防御性拷贝：之后改写原数组不影响已冻结记录。
                 byte[] frozenPayload = candidate.Payload; // ArchivedRecord owns the single defensive copy.
@@ -343,7 +393,7 @@ namespace ProjectHero.Logic.Snapshots
                 _counters.TotalAppends++;
             }
 
-            Summary = new HistorySummary(Summary.RecordCount + accepted.Count, CanonicalHash.ToHex(digest));
+            _summary = new HistorySummary(index, CanonicalHash.ToHex(digest));
         }
 
         private static string CanonicalKeyOf(HistoryArchiveCandidate candidate)
@@ -356,6 +406,7 @@ namespace ProjectHero.Logic.Snapshots
         /// </summary>
         public HistoryDiagnosticView BuildDiagnosticView(int recordCount)
         {
+            FlushPending();
             if (recordCount < 0 || recordCount > _records.Count)
                 throw new ProjectHero.Logic.LogicDefinitionException(
                     HISTORY_PREFIX_OUT_OF_RANGE, recordCount.ToString(CultureInfo.InvariantCulture));
@@ -378,6 +429,7 @@ namespace ProjectHero.Logic.Snapshots
         /// </summary>
         public IReadOnlyList<ArchivedRecord> CopyAllForDiagnostics()
         {
+            FlushPending();
             var all = new List<ArchivedRecord>(_records.Count);
             for (int i = 0; i < _records.Count; i++)
             {

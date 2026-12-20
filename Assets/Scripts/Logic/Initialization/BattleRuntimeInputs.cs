@@ -98,5 +98,15 @@ namespace ProjectHero.Logic.Initialization
 
         /// <summary>首个将被分配的 UnitId（初始分配完成后即 N+1）。</summary>
         public long NextUnitIdValue => InitialUnits.Count + 1;
+
+        // Called on a pristine BattleInitializer result. Slot and controller bindings are
+        // read-only. Each child owns its counters and any later faction registrations.
+        internal BattleInitializationResult ForkForPreview()
+        {
+            var ids = new LogicIdGenerator();
+            for (int i = 0; i < InitialUnits.Count; i++) ids.NextUnitId();
+            return new BattleInitializationResult(EncounterId, InitialUnits, SlotToUnitId, SlotToFaction,
+                ControllerToUnitIds, ((FactionRelationResolver)FactionResolver).CopyForPreview(), RuntimeInputs, ids);
+        }
     }
 }

@@ -40,6 +40,8 @@ namespace ProjectHero.Logic.AI
         public Func<DecisionSnapshot, IAiForecast> ForecastFactory { get; init; }
         public AiForecastSettings ForecastSettings { get; init; }
         public AiSamplingMemory SamplingMemory { get; init; }
+        /// <summary>Direct diagnostic callers get complete evaluations unless they opt into pruning.</summary>
+        public bool PruneDominatedAttacks { get; init; }
         /// <summary>本决策允许使用的目标 Tick（= 快照 Tick 的下一 Tick）。</summary>
         public long NextTick => Snapshot == null ? 0L : Snapshot.Tick + 1L;
         /// <summary>The same R4 public resource projection delivered to player controllers.</summary>

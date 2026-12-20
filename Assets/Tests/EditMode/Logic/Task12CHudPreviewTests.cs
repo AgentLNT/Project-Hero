@@ -63,6 +63,56 @@ namespace ProjectHero.Logic.Tests
             l.UnitId + ":" + l.AvailableAdrenaline + ":" + l.CycleId + ":" + l.ReservedTotal + ":"
             + string.Join(",", l.Reservations.Select(r => r.ActionPlanId + "/" + r.ReservedAmount + "/" + r.ReservationCycleId))));
 
+        [TestCase("legal", null)]
+        [TestCase("occupied", LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER)]
+        [TestCase("poor", Resources.AdrenalineLedgerCodes.INSUFFICIENT_ADRENALINE)]
+        [TestCase("both", LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER)]
+        [TestCase("released", null)]
+        [TestCase("spawn", LogicGridCodes.LOGIC_GRID_OCCUPIED_BY_OTHER)]
+        [TestCase("reset", Resources.AdrenalineLedgerCodes.INSUFFICIENT_ADRENALINE)]
+        public void DodgePrecheckPreservesAdmissionOrderAndDefersChangingBoundaries(string scenario, string expected)
+        {
+            var definition = Definition();
+            var destination = Task08DefenseCoverageTests.Destination;
+            var encounter = definition.Encounters.Single();
+            encounter = encounter with {
+                TurnSubmission = new TurnSubmissionDefinition(scenario == "reset" ? 2 : 400, new EncounterSlotId("a_hero")),
+                Controllers = encounter.Controllers.Select(c => c with { SourceKind = CommandSourceKind.Player }).ToArray()
+            };
+            if (scenario == "released" || scenario == "occupied" || scenario == "both")
+                encounter = encounter with { Slots = encounter.Slots.Select(s => s.SlotId.Value == "c_neut"
+                    ? s with { InitialPosition = destination } : s).ToArray() };
+            if (scenario == "spawn")
+                encounter = encounter with { DynamicSpawns = new[] { new DynamicUnitSpawnDefinition("spawn.dodge", 2,
+                    new EncounterSlotId("b_mon"), encounter.Slots.Single(s => s.SlotId.Value == "b_mon").DefinitionId,
+                    destination, GridDirection.East, DynamicSpawnFactionPolicy.InheritSource()) } };
+            definition = definition with { Encounters = new[] { encounter } };
+            using var source = ProductionBattleComposition.Create(definition, Task09A2Fixture.EncounterId, Task09A2Fixture.Inputs);
+            Advance(source, 0);
+            Seed(source, Hero, Heavy, 1, Enemy);
+            Advance(source, 1);
+            if (scenario != "both" && scenario != "poor") Task09A2Fixture.SeedAdrenaline(source, Enemy, 2);
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var world = (BattleSimulation)typeof(HudPreviewService).GetField("_template", flags).GetValue(source.HudPreviewFor(Ai));
+            if (scenario == "released")
+            {
+                var occupant = world.CurrentSnapshot.Units.Single(u => u.UnitId == Task09A2Fixture.Neutral.Value);
+                ((IResolutionDamageApplier)world).ApplyDamageQ10(Task09A2Fixture.Neutral, occupant.HealthQ10);
+            }
+            var command = Task09A2Fixture.Reaction(2, Opportunity(world).Id, ReactionCommandKind.Dodge,
+                new ActionSpecId(Task09A2Fixture.DodgeSpecId), destination);
+            var type = typeof(BattleSimulation).GetNestedType("DefenseBranchPoint", BindingFlags.NonPublic);
+            var point = Activator.CreateInstance(type, flags, null, new object[] { world }, null);
+            var predicted = (string)type.GetMethod("DodgeRejection", flags).Invoke(point, new object[] { Ai, command });
+            Task09A2Fixture.Submit(world, Ai, command);
+            var actual = Task09A2Fixture.AllRejectionCodes(Task09A2Fixture.Step(world, 2)).SingleOrDefault();
+            if (expected == null) Assert.That(actual, Is.Null);
+            else Assert.That(actual, Does.StartWith(expected));
+            bool defer = scenario == "released" || scenario == "spawn" || scenario == "reset";
+            Assert.That(predicted, Is.EqualTo(defer ? null : actual));
+        }
+
         [Test] public void DecisionSnapshotExposesAllUnitsAdrenalineToEveryController()
         {
             using var s=Prepared(); var o=Opportunity(s);
@@ -114,6 +164,13 @@ namespace ProjectHero.Logic.Tests
         [TestCase(11L)]
         [TestCase(29L)]
         public void IdleWindowProjectionMatchesCommittedWindowsAcrossBoundaries(long boundary)
+            => CheckProjectedWindows(boundary, false);
+
+        [Test]
+        public void WindowProjectionWithPendingAttackMatchesCommittedOpenings()
+            => CheckProjectedWindows(2, true);
+
+        static void CheckProjectedWindows(long boundary, bool withAttack)
         {
             var definition = Definition();
             definition = definition with { Encounters = definition.Encounters.Select(e => e with {
@@ -121,7 +178,14 @@ namespace ProjectHero.Logic.Tests
                 Controllers = e.Controllers.Select(c => c with { SourceKind = CommandSourceKind.Player }).ToArray()
             }).ToArray() };
             using var simulation = ProductionBattleComposition.Create(definition, Task09A2Fixture.EncounterId, Task09A2Fixture.Inputs);
-            Advance(simulation, boundary);
+            if (withAttack)
+            {
+                Advance(simulation, 0);
+                var attack = Seed(simulation, Hero, Heavy, 1, Enemy);
+                Advance(simulation, boundary);
+                Assert.That(attack.IsRunning && attack.ImpactTick > boundary, Is.True);
+            }
+            else Advance(simulation, boundary);
             ulong hash = simulation.CurrentSnapshot.ComputeHash();
             var hud = simulation.HudPreviewFor(Player);
             var projected = hud.WindowSequence;

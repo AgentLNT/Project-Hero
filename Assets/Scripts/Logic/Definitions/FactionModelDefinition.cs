@@ -138,6 +138,13 @@ namespace ProjectHero.Logic.Definitions
 
         public FactionModelDefinition Model => _model;
 
+        internal FactionRelationResolver CopyForPreview()
+        {
+            var copy = new FactionRelationResolver(_model, _unitFactions);
+            copy._environmentUnits.UnionWith(_environmentUnits);
+            return copy;
+        }
+
         public FactionId FactionOf(UnitId unitId)
         {
             if (!_unitFactions.TryGetValue(unitId, out var faction))

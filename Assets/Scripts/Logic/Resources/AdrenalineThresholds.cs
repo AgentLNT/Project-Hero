@@ -26,7 +26,7 @@ namespace ProjectHero.Logic.Resources
 
     public sealed partial class AdrenalineLedger
     {
-        private readonly SortedDictionary<long, int> _dealtThresholdClaims = new SortedDictionary<long, int>();
+        private SortedDictionary<long, int> _dealtThresholdClaims;
         internal int ReceivedThresholdClaims { get; private set; }
 
         internal int ClaimDamageReceived(int before, int after, int maximum)
@@ -40,16 +40,17 @@ namespace ProjectHero.Logic.Resources
         internal int ClaimDamageDealt(UnitId target, int before, int after, int maximum)
         {
             int crossed = AdrenalineThresholds.Crossed(before, after, maximum, AdrenalineThresholds.DealtPercentages);
-            _dealtThresholdClaims.TryGetValue(target.Value, out int previous);
+            int previous = 0;
+            _dealtThresholdClaims?.TryGetValue(target.Value, out previous);
             int fresh = crossed & ~previous;
             if (fresh == 0) return 0;
-            _dealtThresholdClaims[target.Value] = previous | fresh;
+            (_dealtThresholdClaims ??= new SortedDictionary<long, int>())[target.Value] = previous | fresh;
             return CreditThresholds(fresh);
         }
 
         internal IReadOnlyList<AdrenalineTargetThresholdSnapshot> BuildDealtThresholdClaims()
         {
-            if (_dealtThresholdClaims.Count == 0) return null;
+            if (_dealtThresholdClaims == null || _dealtThresholdClaims.Count == 0) return null;
             var claims = new List<AdrenalineTargetThresholdSnapshot>(_dealtThresholdClaims.Count);
             foreach (var entry in _dealtThresholdClaims)
                 claims.Add(new AdrenalineTargetThresholdSnapshot(entry.Key, entry.Value));

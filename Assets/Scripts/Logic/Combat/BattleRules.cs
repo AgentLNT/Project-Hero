@@ -7,7 +7,7 @@ namespace ProjectHero.Logic.Combat
     }
 
     public sealed record ScalarImpactRules(int KnockdownSegmentTicks = 30, int MaxKnockdownSegments = 2,
-        int WallDamagePermille = 1000);
+        int WallDamagePermille = 1000, bool AlignDisplacement = true);
 
     public sealed record BattleRules(
         int TicksPerSecond,
@@ -130,7 +130,7 @@ namespace ProjectHero.Logic.Combat
                 writer.Write("rules.explicit_control_effects_version", 1);
             if (ScalarImpact is { } impact)
             {
-                writer.Write("rules.scalar_impact_version", 1);
+                writer.Write("rules.scalar_impact_version", ScalarImpact.AlignDisplacement ? 2 : 1);
                 writer.Write("rules.knockdown_segment_ticks", impact.KnockdownSegmentTicks);
                 writer.Write("rules.max_knockdown_segments", impact.MaxKnockdownSegments);
                 writer.Write("rules.wall_damage_permille", impact.WallDamagePermille);

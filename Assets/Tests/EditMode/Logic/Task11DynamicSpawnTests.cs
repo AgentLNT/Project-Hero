@@ -161,6 +161,9 @@ namespace ProjectHero.Logic.Tests
             for (int tick = 0; tick <= 6; tick++) s.Step(tick, s.CommandIngress.FreezeTick(tick));
             Assert.That(s.CurrentTurnWindow.OwnerUnitId, Is.EqualTo(new UnitId(5)));
             Assert.That(s.CurrentSnapshot.Units.Single(u => u.UnitId == 5).AdrenalineCycleId, Is.EqualTo(1));
+            var preview = s.HudPreviewFor(Task09A2Fixture.AiId);
+            Assert.That(preview.WindowSequence.First().OwnerUnitId, Is.EqualTo(5));
+            Assert.That(preview.WindowSequence.First(w => w.IsEstimated).OpenedAtTick, Is.EqualTo(9));
             var request = new CommandRequest(7, new ScheduleEditScope(s.ScheduleRevision, s.CurrentTurnWindow.WindowId),
                 new ScheduleEditPayload(new[] { new AddOrdinaryPlanOperation(1, new UnitId(5), Task08DefenseCoverageTests.GuardId, 7) }));
             Assert.That(s.CommandIngress.FindEntry(Task09A2Fixture.AiId).Submit(request), Is.Null);

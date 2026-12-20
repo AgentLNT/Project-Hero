@@ -11,6 +11,70 @@ using ProjectHero.Logic.Snapshots;
 
 namespace ProjectHero.Logic.Interactions
 {
+    // One owner per AI decision. Published graphs and results must never reference these buffers.
+    internal sealed class ForecastInteractionWorkspace
+    {
+        private int _busy;
+
+        // A nested or overlapping call takes the ordinary allocating path.
+        internal Lease Enter() => System.Threading.Interlocked.CompareExchange(ref _busy, 1, 0) == 0
+            ? new Lease(this) : default;
+
+        internal readonly struct Lease : IDisposable
+        {
+            internal ForecastInteractionWorkspace Workspace { get; }
+            internal Lease(ForecastInteractionWorkspace workspace) => Workspace = workspace;
+            public void Dispose()
+            {
+                var owner = Workspace;
+                if (owner != null) System.Threading.Volatile.Write(ref owner._busy, 0);
+            }
+        }
+
+        internal int[] Parent = Array.Empty<int>();
+        internal List<int>[] Roots = Array.Empty<List<int>>();
+        internal UnitOccupancy[] Before, After;
+        internal readonly Dictionary<long, InteractionPlanFacts> FactsByPlan = new Dictionary<long, InteractionPlanFacts>();
+        internal readonly Dictionary<long, UnitSnapshot> UnitSnapshotByUnit = new Dictionary<long, UnitSnapshot>();
+        internal readonly Dictionary<string, UnitDefinition> DefinitionById = new Dictionary<string, UnitDefinition>(StringComparer.Ordinal);
+        internal readonly Dictionary<long, CombatIntent> IntentsByPlan = new Dictionary<long, CombatIntent>();
+        internal readonly HashSet<string> BlockedKeys = new HashSet<string>(StringComparer.Ordinal);
+        internal readonly HashSet<string> DodgedKeys = new HashSet<string>(StringComparer.Ordinal);
+        internal readonly HashSet<long> ClashTerminated = new HashSet<long>();
+        internal readonly Dictionary<long, DodgeCommitResult> CommitsByPlan = new Dictionary<long, DodgeCommitResult>();
+        internal readonly HashSet<long> MovedDefenders = new HashSet<long>();
+        internal readonly Dictionary<string, BlockPayloadSpec> BlockPayloads = new Dictionary<string, BlockPayloadSpec>(StringComparer.Ordinal);
+        internal readonly List<InteractionContact> Contacts = new List<InteractionContact>();
+        internal readonly List<ConflictGroup> Groups = new List<ConflictGroup>();
+        internal readonly List<ContactKey> GroupContactKeys = new List<ContactKey>();
+        internal readonly List<UnitId> GroupTargets = new List<UnitId>();
+
+        internal void PrepareGroups(int count)
+        {
+            if (Parent.Length < count)
+            {
+                Parent = new int[count];
+                Roots = new List<int>[count];
+            }
+            Groups.Clear();
+            for (int i = 0; i < count; i++) Roots[i]?.Clear();
+        }
+
+        internal void PrepareResolution()
+        {
+            FactsByPlan.Clear();
+            UnitSnapshotByUnit.Clear();
+            DefinitionById.Clear();
+            IntentsByPlan.Clear();
+            BlockedKeys.Clear();
+            DodgedKeys.Clear();
+            ClashTerminated.Clear();
+            CommitsByPlan.Clear();
+            MovedDefenders.Clear();
+            BlockPayloads.Clear();
+        }
+    }
+
     /// <summary>
     /// 任务包 08「必须产出」8–11 的<strong>分阶段求解器</strong>：冲突组 → 五阶段结果。
     ///
@@ -53,6 +117,10 @@ namespace ProjectHero.Logic.Interactions
     {
         /// <summary>按冻结阶段序求解；输入不合法/构图失败以稳定码抛出。</summary>
         public static StagedConflictResolution Resolve(StagedResolutionContext context)
+            => Resolve(context, null);
+
+        internal static StagedConflictResolution Resolve(StagedResolutionContext context,
+            ForecastInteractionWorkspace workspace)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
 
@@ -73,7 +141,8 @@ namespace ProjectHero.Logic.Interactions
                 throw new LogicDefinitionException(StagedResolutionCodes.STAGED_RESOLUTION_INPUT_INVALID, "graph=null");
             }
 
-            var factsByPlan = new Dictionary<long, InteractionPlanFacts>();
+            workspace?.PrepareResolution();
+            var factsByPlan = workspace?.FactsByPlan ?? new Dictionary<long, InteractionPlanFacts>();
             for (int i = 0; i < context.Plans.Count; i++)
             {
                 InteractionPlanFacts facts = context.Plans[i];
@@ -86,7 +155,7 @@ namespace ProjectHero.Logic.Interactions
                 factsByPlan[facts.ActionPlanId.Value] = facts;
             }
 
-            var unitSnapshotByUnit = new Dictionary<long, UnitSnapshot>();
+            var unitSnapshotByUnit = workspace?.UnitSnapshotByUnit ?? new Dictionary<long, UnitSnapshot>();
             for (int i = 0; i < context.Units.Count; i++)
             {
                 UnitSnapshot snapshot = context.Units[i];
@@ -99,7 +168,7 @@ namespace ProjectHero.Logic.Interactions
                 unitSnapshotByUnit[snapshot.UnitId] = snapshot;
             }
 
-            var definitionById = new Dictionary<string, UnitDefinition>(StringComparer.Ordinal);
+            var definitionById = workspace?.DefinitionById ?? new Dictionary<string, UnitDefinition>(StringComparer.Ordinal);
             for (int i = 0; i < context.UnitDefinitions.Count; i++)
             {
                 UnitDefinition definition = context.UnitDefinitions[i];
@@ -107,7 +176,7 @@ namespace ProjectHero.Logic.Interactions
                 definitionById[definition.UnitDefinitionId.Value] = definition;
             }
 
-            var intentsByPlan = new Dictionary<long, CombatIntent>();
+            var intentsByPlan = workspace?.IntentsByPlan ?? new Dictionary<long, CombatIntent>();
             for (int i = 0; i < graph.Nodes.Count; i++)
             {
                 CombatIntent intent = graph.Nodes[i].Intent;
@@ -119,21 +188,21 @@ namespace ProjectHero.Logic.Interactions
             var blockContacts = new List<BlockContactResolution>();
             var moveContacts = new List<MoveContactResolution>();
             var remaining = new List<RemainingHitResolution>();
-            var blockedKeys = new HashSet<string>(StringComparer.Ordinal);
-            var dodgedKeys = new HashSet<string>(StringComparer.Ordinal);
+            var blockedKeys = workspace?.BlockedKeys ?? new HashSet<string>(StringComparer.Ordinal);
+            var dodgedKeys = workspace?.DodgedKeys ?? new HashSet<string>(StringComparer.Ordinal);
 
             // —— 阶段 1：Dodge 复核（只读；同时标记"被回避"的接触键）——
-            ResolveDodgeStage(context, graph, factsByPlan, dodgedKeys, dodgeContacts);
+            ResolveDodgeStage(context, graph, factsByPlan, dodgedKeys, dodgeContacts, workspace);
             var dodgePlans = BuildDodgePlanResolutions(context, dodgeContacts);
 
             // —— 阶段 2：Block 完全抵抗 ——
             ResolveBlockStage(context, graph, factsByPlan, intentsByPlan, definitionById,
-                blockedKeys, blockContacts);
+                blockedKeys, blockContacts, workspace);
             var blockPlans = GroupBlockPlans(blockContacts);
 
             // —— 阶段 3：Clash 同时求解 ——
             var clashes = ResolveClashStage(context, graph, intentsByPlan);
-            var clashTerminated = new HashSet<long>();
+            var clashTerminated = workspace?.ClashTerminated ?? new HashSet<long>();
             for (int i = 0; i < clashes.Count; i++)
             {
                 IReadOnlyList<ActionPlanId> terminated = clashes[i].TerminatedActionPlanIds;
@@ -175,9 +244,10 @@ namespace ProjectHero.Logic.Interactions
             ConflictGraph graph,
             Dictionary<long, InteractionPlanFacts> factsByPlan,
             HashSet<string> dodgedKeys,
-            List<DodgeContactResolution> results)
+            List<DodgeContactResolution> results,
+            ForecastInteractionWorkspace workspace)
         {
-            var commitsByPlan = new Dictionary<long, DodgeCommitResult>();
+            var commitsByPlan = workspace?.CommitsByPlan ?? new Dictionary<long, DodgeCommitResult>();
             if (context.DodgeReport != null && context.DodgeReport.Results != null)
             {
                 for (int i = 0; i < context.DodgeReport.Results.Count; i++)
@@ -189,7 +259,7 @@ namespace ProjectHero.Logic.Interactions
             }
 
             // 成功换位（Committed 且 From != Destination）的防守者单位集合。
-            var movedDefenders = new HashSet<long>();
+            var movedDefenders = workspace?.MovedDefenders ?? new HashSet<long>();
             foreach (KeyValuePair<long, DodgeCommitResult> pair in commitsByPlan)
             {
                 if (pair.Value.Moved) movedDefenders.Add(pair.Value.UnitId.Value);
@@ -318,9 +388,10 @@ namespace ProjectHero.Logic.Interactions
             Dictionary<long, CombatIntent> intentsByPlan,
             Dictionary<string, UnitDefinition> definitionById,
             HashSet<string> blockedKeys,
-            List<BlockContactResolution> results)
+            List<BlockContactResolution> results,
+            ForecastInteractionWorkspace workspace)
         {
-            var blockPayloads = new Dictionary<string, BlockPayloadSpec>(StringComparer.Ordinal);
+            var blockPayloads = workspace?.BlockPayloads ?? new Dictionary<string, BlockPayloadSpec>(StringComparer.Ordinal);
 
             for (int i = 0; i < graph.Contacts.Count; i++)
             {
@@ -775,7 +846,8 @@ namespace ProjectHero.Logic.Interactions
                                 : hit.BlockPlanId.IsValid ? hit.BlockPlanId : hit.GuardPlanId),
                         hit.IncomingDirection, hit.IncomingMomentumUnits,
                         hit.DamageComponents, hit.AttackTags, guardPayload, blockPayload,
-                        control));
+                        control, context.ScalarImpact?.AlignDisplacement == true
+                            ? RequireFacts(factsByPlan, hit.AttackPlanId).StartTick : 0));
                 }
 
                 TargetAggregateResolution aggregate = TargetAggregator.Aggregate(new TargetAggregationInput(
@@ -785,6 +857,8 @@ namespace ProjectHero.Logic.Interactions
                     inputs)
                 {
                     UseScalarImpact = context.ScalarImpact != null,
+                    AlignDisplacement = context.ScalarImpact?.AlignDisplacement == true,
+                    ActiveDisplacementDirection = targetSnapshot.ForcedMotion?.Direction,
                     CanReceiveControl = context.ScalarImpact == null
                         || (targetSnapshot.StateValue != ProjectHero.Logic.Units.UnitState.KnockedDown
                             && targetSnapshot.StateValue != ProjectHero.Logic.Units.UnitState.Staggered)
