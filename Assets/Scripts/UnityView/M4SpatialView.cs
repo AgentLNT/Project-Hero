@@ -134,24 +134,25 @@ namespace ProjectHero.UnityView
             if (Preview?.RejectionCode != null) return;
             var ghostVertices = new List<Vector3>(); var ghostIndices = new List<int>();
             var configuredVertices = new List<Vector3>(); var configuredIndices = new List<int>();
+            var lines = new List<Vector3>(); var path = new List<Vector3>();
             var configured = _view.ConfiguredAttack;
             if (configured != null)
             {
                 foreach (var tri in configured.Area) Triangle(tri, configuredVertices, configuredIndices);
                 WorldLabel(configured.Origin, "已选方向 · 添加后进入草稿", -44);
+                if (_view.Model.Decision.Definition.Rules.ScalarImpact?.AlignDisplacement == true)
+                {
+                    var results = _view.Model.HudPreviews.PreviewSpatialResults(_view.SpaceOperations(true), _view.ReactionView?.PreviewPlacements);
+                    foreach (var start in results.DisplacementStarts.Where(s => s.TemporaryPlanKeys.Contains(configured.TemporaryPlanKey)))
+                        AddDirectionArrow(lines, start.From, start.Direction);
+                }
             }
-            var lines = new List<Vector3>(); var path = new List<Vector3>();
             foreach (var unit in Preview.Units)
             {
                 bool own = _view.Model.Decision.ControlledUnitIds.Any(u => u.Value == unit.UnitId);
                 if (own && !Following) foreach (var tri in unit.Footprint) Triangle(tri, ghostVertices, ghostIndices);
                 if (own && !Following)
-                {
-                    var from = Vertex(unit.Position);
-                    var to = Vertex(new GridPoint(unit.Position.X + GridNeighborTable.OffsetX(unit.Facing), unit.Position.Y + GridNeighborTable.OffsetY(unit.Facing)));
-                    var direction = (to - from).normalized; var side = Vector3.Cross(Vector3.up, direction) * .12f;
-                    path.Add(from); path.Add(to); path.Add(to); path.Add(to - direction * .3f + side); path.Add(to); path.Add(to - direction * .3f - side);
-                }
+                    AddDirectionArrow(path, unit.Position, unit.Facing);
                 if (own) for (int i = 1; i < unit.Path.Count; i++) { path.Add(Vertex(unit.Path[i - 1])); path.Add(Vertex(unit.Path[i])); }
                 if (!Following && _view.CanShowCombatTrack(unit.UnitId))
                     WorldLabel(unit.Position, _view.UnitLabel(unit.UnitId) + (unit.IsUnknown ? " · ？未知" : " · 计划位置"));
@@ -218,6 +219,16 @@ namespace ProjectHero.UnityView
             }
         }
         private Vector3 Vertex(GridPoint point) => _world.transform.InverseTransformPoint(_grid.GridToWorld(point) + _grid.transform.up * .18f);
+        private void AddDirectionArrow(List<Vector3> lines, GridPoint origin, GridDirection facing)
+        {
+            var from = Vertex(origin);
+            var to = Vertex(new GridPoint(origin.X + GridNeighborTable.OffsetX(facing), origin.Y + GridNeighborTable.OffsetY(facing)));
+            var direction = (to - from).normalized;
+            var side = Vector3.Cross(Vector3.up, direction) * .12f;
+            lines.Add(from); lines.Add(to);
+            lines.Add(to); lines.Add(to - direction * .3f + side);
+            lines.Add(to); lines.Add(to - direction * .3f - side);
+        }
         private void Triangle(TrianglePoint t, List<Vector3> vertices, List<int> indices)
         {
             int n = vertices.Count; vertices.Add(Vertex(new GridPoint(t.X - 1, t.Y))); vertices.Add(Vertex(new GridPoint(t.X + 1, t.Y))); vertices.Add(Vertex(new GridPoint(t.X, t.Y + t.T)));

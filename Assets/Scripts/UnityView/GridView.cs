@@ -9,6 +9,9 @@ namespace ProjectHero.UnityView
     public sealed class GridView : MonoBehaviour
     {
         [SerializeField, Min(0.001f)] private float _sideLength = 1;
+        internal int FormationRadius { get; set; }
+        private LineRenderer _formationOutline;
+        private Material _formationMaterial;
         internal float SideLength => _sideLength;
         private GridBoundaryDefinition _boundary;
         private Mesh _backdropMesh;
@@ -31,6 +34,7 @@ namespace ProjectHero.UnityView
         }
         public void ShowAttackPreview(IReadOnlyList<TrianglePoint> triangles)
         {
+            HideFormationRadius();
             if (_attackPreview == null)
             {
                 _attackPreview = new GameObject("AttackDirectionPreview", typeof(MeshFilter), typeof(MeshRenderer));
@@ -54,6 +58,33 @@ namespace ProjectHero.UnityView
         }
         private Vector3 AttackVertex(GridPoint point) => transform.InverseTransformPoint(GridToWorld(point) + transform.up * .12f);
         public void ClearAttackPreview() { if (_attackPreview != null) _attackPreview.SetActive(false); }
+        public void ShowFormationRadius(GridPoint center)
+        {
+            ClearAttackPreview();
+            if (FormationRadius <= 0) { HideFormationRadius(); return; }
+            if (_formationOutline == null)
+            {
+                _formationOutline = new GameObject("FormationRadius").AddComponent<LineRenderer>();
+                _formationOutline.transform.SetParent(transform, false);
+                _formationOutline.useWorldSpace = false;
+                _formationOutline.loop = true;
+                _formationOutline.positionCount = 4;
+                _formationOutline.widthMultiplier = .05f * _sideLength;
+                _formationMaterial = new Material(Shader.Find("Sprites/Default"));
+                _formationMaterial.color = new Color(.35f, .85f, .85f, .85f);
+                _formationOutline.sharedMaterial = _formationMaterial;
+            }
+            _formationOutline.transform.position = GridToWorld(center) + transform.up * .1f;
+            float width = FormationRadius * _sideLength * .5f;
+            float depth = width * Mathf.Sqrt(3);
+            _formationOutline.SetPosition(0, new Vector3(width, 0, 0));
+            _formationOutline.SetPosition(1, new Vector3(0, 0, depth));
+            _formationOutline.SetPosition(2, new Vector3(-width, 0, 0));
+            _formationOutline.SetPosition(3, new Vector3(0, 0, -depth));
+            _formationOutline.enabled = true;
+        }
+        private void HideFormationRadius() { if (_formationOutline != null) _formationOutline.enabled = false; }
+        public void ClearTargetPreview() { ClearAttackPreview(); HideFormationRadius(); }
         public void BindBoundary(GridBoundaryDefinition boundary)
         {
             if (_boundary == boundary && _backdrop != null) { _backdrop.SetActive(true); return; }
@@ -81,11 +112,12 @@ namespace ProjectHero.UnityView
             _backdropMesh.Clear(); _backdropMesh.SetVertices(vertices); _backdropMesh.SetIndices(indices, MeshTopology.Lines, 0);
             _backdropMesh.RecalculateBounds(); _backdrop.SetActive(true);
         }
-        public void ReleaseBackdrop() { if (_backdrop != null) _backdrop.SetActive(false); ClearAttackPreview(); }
+        public void ReleaseBackdrop() { if (_backdrop != null) _backdrop.SetActive(false); ClearTargetPreview(); }
         private void OnDestroy()
         {
             if (_backdropMesh != null) Destroy(_backdropMesh); if (_backdropMaterial != null) Destroy(_backdropMaterial);
             if (_attackMesh != null) Destroy(_attackMesh); if (_attackMaterial != null) Destroy(_attackMaterial);
+            if (_formationMaterial != null) Destroy(_formationMaterial);
         }
         public Vector3 GridToWorld(GridPoint cell) => transform.TransformPoint(
             new Vector3(cell.X * _sideLength * 0.5f, 0, cell.Y * _sideLength * Mathf.Sqrt(3) * 0.5f));

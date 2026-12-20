@@ -32,7 +32,8 @@ namespace ProjectHero.UnityView
         {
             _volume = volume ?? throw new ArgumentNullException(nameof(volume));
             _sideLength = sideLength;
-            _mesh = new Mesh { name = "Environment footprint model" };
+            _facing = null;
+            if (_mesh == null) _mesh = new Mesh { name = "Environment footprint model" };
             GetComponent<MeshFilter>().sharedMesh = _mesh;
             var renderer = GetComponent<MeshRenderer>();
             var properties = new MaterialPropertyBlock();

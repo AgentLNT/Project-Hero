@@ -26,6 +26,7 @@ namespace ProjectHero.Tests.PlayMode
 {
     public sealed class Task10WiredPresentationTests : ProductionRuntimeTestBase
     {
+        protected override bool UseTwoFighterFixture => true;
         protected override bool UseLegacyComparisonScene => false;
         private static object Field(object value, string name)
             => value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(value);

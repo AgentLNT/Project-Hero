@@ -14,6 +14,7 @@ namespace ProjectHero.Tests.PlayMode
 {
     public sealed class M2HudPlayModeTests : ProductionRuntimeTestBase
     {
+        protected override bool UseTwoFighterFixture => true;
         protected override bool UseLegacyComparisonScene => false;
         protected override bool UseHudAutoPause => true;
         static void Keys(params string[] keys) => typeof(M1HudPlayModeTests).GetMethod("KeyboardState", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] {keys});

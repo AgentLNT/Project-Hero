@@ -16,6 +16,7 @@ namespace ProjectHero.Tests.PlayMode
 {
     public sealed class M1HudPlayModeTests : ProductionRuntimeTestBase
     {
+        protected override bool UseTwoFighterFixture => true;
         private static object _addedKeyboard;
         [TearDown] public void RemoveTestKeyboard()
         {
@@ -184,6 +185,27 @@ namespace ProjectHero.Tests.PlayMode
             Assert.That(view.SelectAttackCell(new GridPoint(target.X, target.Y)), Is.False);
             yield return null;
         }
+        [UnityTest] public IEnumerator MainSceneMovePreviewUsesEightAnchorUnitsOfFormationRadius()
+        {
+            yield return LoadMainScene();
+            var grid = UnityEngine.Object.FindFirstObjectByType<GridView>();
+            var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>();
+            var center = new GridPoint(-3, 1);
+            grid.ShowFormationRadius(center);
+            var outline = grid.transform.Find("FormationRadius").GetComponent<LineRenderer>();
+            var offsets = new[] { (8, 0), (0, 8), (-8, 0), (0, -8) };
+            Assert.That(outline.enabled && outline.loop, Is.True);
+            Assert.That(outline.positionCount, Is.EqualTo(offsets.Length));
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                var world = outline.transform.TransformPoint(outline.GetPosition(i));
+                Assert.That(grid.WorldToGrid(world), Is.EqualTo(center.Translate(offsets[i].Item1, offsets[i].Item2)));
+            }
+            var hero = view.Model.Decision.ControlledUnitIds.Single();
+            view.SelectAction(view.Model.Decision.ActionSetOf(hero).First(id => view.Model.Decision.FindAction(id).Type == ActionType.Guard));
+            Assert.That(outline.enabled, Is.False);
+        }
+
         [UnityTest] public IEnumerator MainSceneResumeChoiceKeepsIntentAndSystemPauseBlocksPlanning()
         {
             yield return LoadMainScene(); var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>(); var model = view.Model;

@@ -50,7 +50,7 @@ namespace ProjectHero.Core.Compatibility.Authoring
             var panel = new GameObject("Main hand", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
             var panelRect = (RectTransform)panel.transform;
             panelRect.SetParent(backdropRect, false);
-            panelRect.sizeDelta = new Vector2(440, 190 + _weapons.Length * 58);
+            panelRect.sizeDelta = new Vector2(440, 190 + _weapons.Length * 58 + (_source.OffersTrialUpgrade ? 58 : 0));
             panel.GetComponent<Image>().color = PanelColor;
             var layout = panel.GetComponent<VerticalLayoutGroup>();
             layout.padding = new RectOffset(26, 26, 20, 20);
@@ -66,6 +66,19 @@ namespace ProjectHero.Core.Compatibility.Authoring
                 _buttons[i] = MakeButton(panelRect, weapon.DisplayName + "    ·    " + growth, () => Select(index));
             }
             _status = Label(panelRect, "", 16, 30);
+            if (_source.OffersTrialUpgrade)
+            {
+                var choices = System.Enum.GetValues(typeof(BattleGrowthChoice)).Cast<BattleGrowthChoice>()
+                    .Where(_source.CanChooseGrowth).ToArray();
+                int index = 0;
+                Button growthButton = null;
+                string GrowthLabel() => "试玩升级 1 点　" + choices[index] + "　›";
+                growthButton = MakeButton(panelRect, GrowthLabel(), () => {
+                    index = (index + 1) % choices.Length;
+                    _source.TryChooseGrowth(choices[index]);
+                    growthButton.GetComponentInChildren<TMP_Text>().text = GrowthLabel();
+                });
+            }
             var start = MakeButton(panelRect, "开始战斗", StartBattle);
             start.name = "Start equipped battle";
             start.image.color = Accent;

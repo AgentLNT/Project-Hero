@@ -41,12 +41,13 @@ namespace ProjectHero.Tests.PlayMode
     }
     public sealed class Task12BSceneEvidenceTests : ProductionRuntimeTestBase
     {
+        protected override bool UseTwoFighterFixture => true;
         protected override bool UseLegacyComparisonScene => false;
         static readonly ActionSpecId Warm = new ActionSpecId("action.t12b.scene.warm");
         static readonly ActionSpecId Light = new ActionSpecId("action.t12b.scene.light");
         static readonly ActionSpecId Heavy = new ActionSpecId("action.t12b.scene.heavy");
         static object Field(object o,string name) => o.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(o);
-        internal static BattleSimulationSeed Configure(BattleSimulationSeed original, bool useHealthThresholds = false)
+        internal static BattleSimulationSeed Configure(BattleSimulationSeed original, bool useHealthThresholds = false, bool duel = false)
         {
             var d=original.Definition;
             while (!useHealthThresholds && d.AdrenalineRules.UseHealthThresholds && d.PriorReplayDefinition != null)
@@ -74,7 +75,12 @@ namespace ProjectHero.Tests.PlayMode
                 new ActionSpec(Heavy,ActionType.Attack,new AttackTimingSpec(80,1),payload,0)}).ToArray();
             var units=d.Units.Select(u=>u with {InitialHealth=2000,ActionSpeed=u.UnitDefinitionId==enemySlot.DefinitionId ? 40 : 20,
                 BaseDamageResistanceQ10=new Dictionary<DamageChannelId,int>(),VolumeSpecId=volume.VolumeSpecId}).ToList();
-            units.Add(units.Single(u=>u.UnitDefinitionId==enemySlot.DefinitionId) with {UnitDefinitionId=thirdId,ActionSpeed=60});
+            // The threat fixture needs the two attackers' windows before the defender's.
+            if (!duel && e.FormationRadius > 0)
+                units = units.Select(u => u with { BaseInitiative = u.UnitDefinitionId == enemySlot.DefinitionId ? 4 : 3,
+                    InitiativeTraining = 0 }).ToList();
+            units.Add(units.Single(u=>u.UnitDefinitionId==enemySlot.DefinitionId) with
+                {UnitDefinitionId=thirdId,ActionSpeed=60,BaseInitiative=e.FormationRadius > 0 ? 5 : 0});
             var sets=d.ActionSets.Select(s=>s with {ActionSpecIds=actions.Select(a=>a.ActionSpecId).ToArray()}).ToArray();
             var slots=e.Slots.Select(s=>s with {InitialPosition=s.SlotId==heroSlot.SlotId ? new GridPoint(0,0) : new GridPoint(6,0),
                 InitialFacing=GridDirection.East}).Concat(new[] {new EncounterUnitSlot(thirdSlot,thirdId,enemySlot.FactionId,new GridPoint(12,0),GridDirection.East)}).ToArray();
@@ -88,6 +94,18 @@ namespace ProjectHero.Tests.PlayMode
                     ? controller.ControlledSlots.Concat(new[] { thirdSlot }).ToArray()
                     : controller.ControlledSlots
             }).ToArray();
+            if (duel)
+            {
+                slots = slots.Where(s => s.SlotId != thirdSlot).ToArray();
+                units.RemoveAll(u => u.UnitDefinitionId == thirdId);
+                controllers = e.Controllers.Select(c => c with { AiPolicy = AiPolicyKind.Legacy,
+                    AiExecution = AiExecutionKind.SingleCommand, AiForecast = null }).ToArray();
+                var defense = new ActionSetDefinition(new ActionSetId("action_set.duel.guard"),
+                    actions.Where(a => a.Type == ActionType.Guard).Select(a => a.ActionSpecId).ToArray());
+                sets = sets.Append(defense).ToArray();
+                int enemyIndex = units.FindIndex(u => u.UnitDefinitionId == enemySlot.DefinitionId);
+                units[enemyIndex] = units[enemyIndex] with { ActionSetId = defense.ActionSetId, BaseInitiative = 2 };
+            }
             e=e with {Slots=slots,Controllers=controllers,DynamicSpawns=null};
             var patterns=new[] {pattern}; var volumes=d.Volumes.Concat(new[] {volume}).ToArray(); var encounters=new[] {e};
             string hash=BattleDefinitionHash.Compute(d.RulesVersion,d.TicksPerSecond,0,d.Rules,d.ConcurrentAction,d.ReactionRules,d.AdrenalineRules,

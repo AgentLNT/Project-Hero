@@ -20,6 +20,7 @@ namespace ProjectHero.Tests.PlayMode
 {
     public sealed class M4HudPlayModeTests : ProductionRuntimeTestBase
     {
+        protected override bool UseTwoFighterFixture => true;
         protected override bool UseHudAutoPause => true;
         private object _keyboard;
         private static object Field(object target, string name) => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(target);

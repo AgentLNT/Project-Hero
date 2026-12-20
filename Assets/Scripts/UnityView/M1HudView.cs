@@ -222,6 +222,12 @@ namespace ProjectHero.UnityView
         public static string Explain(string code) => code switch
         {
             null => "", "STALE_SCHEDULE_REVISION" => "快照或窗口已变化，请重验草稿",
+            "CHALLENGE_TARGET_UNAVAILABLE" => "目标必须是八格内可参排且尚未锁组的敌人",
+            "FORMATION_ALREADY_LOCKED" => "该单位下轮已经锁组",
+            "FORMATION_NEEDS_TWO" => "八格内还需两名可参排且尚未锁组的单位",
+            "DUEL_PLAN_SEALED" => "本窗规划已经锁定", "DUEL_WAIT_OR_SEALED" => "请按先攻顺序亮牌",
+            "REACTION_ACTOR_BUSY" => "单位当前正在行动或受控",
+            "DUEL_DODGE_WOULD_CANCEL_MOVE" => "此闪避会取消已经亮出的移动",
             "REACTION_OPTION_DEADLINE_ELAPSED" => "已过输入截止", "REACTION_OPPORTUNITY_NOT_OPEN" => "反应机会已关闭",
             "REACTION_OPPORTUNITY_ALREADY_ACCEPTED" => "反应已被接受", "REACTION_OPTION_NOT_PUBLISHED" => "选项尚未公开",
             "REACTION_START_OUT_OF_RANGE" => "起点过早，持续区间须覆盖命中点", "REACTION_AWAITING_ACCEPTANCE" => "反应待采纳",

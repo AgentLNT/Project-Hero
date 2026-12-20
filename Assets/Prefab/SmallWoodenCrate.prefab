@@ -1,0 +1,131 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1581544282709499419
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 6334127125271505501}
+  - component: {fileID: 880830212633068083}
+  - component: {fileID: 3954012583990675066}
+  m_Layer: 0
+  m_Name: SmallWoodenCrate
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &6334127125271505501
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1581544282709499419}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 3823580625653585440}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &880830212633068083
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1581544282709499419}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 95fce8ea7f94e5f45980f203a97dc17e, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.CombatUnitView
+  _encounterSlotId:
+  _grid: {fileID: 0}
+  _displacementSeconds: 0.12
+  _heightOffset: 0
+  _bodyVisual: {fileID: 3823580625653585440}
+  _animator: {fileID: 0}
+--- !u!114 &3954012583990675066
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1581544282709499419}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2410fb3b79f7ebf4496ec1d9de1fa86b, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: ProjectHero.UnityAuthoring::ProjectHero.Core.Compatibility.Authoring.BattleObstacle
+  Profile: {fileID: 11400000, guid: 9d9a357aedf64337b862e469a25a80d9, type: 2}
+  SlotId:
+  Facing: 0
+--- !u!1001 &3823580625653451936
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 6334127125271505501}
+    m_Modifications:
+    - target: {fileID: 100000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_Name
+      value: WoodenCrateModel
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+--- !u!4 &3823580625653585440 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 400000, guid: 4a9be89cb57b493793240efb4bcb2d0e, type: 3}
+  m_PrefabInstance: {fileID: 3823580625653451936}
+  m_PrefabAsset: {fileID: 0}

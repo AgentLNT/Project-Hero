@@ -400,7 +400,7 @@ namespace ProjectHero.UnityView
                 var row = _tracks[unit.UnitId].Root; float y = row.anchoredPosition.y + _content.anchoredPosition.y;
                 if (y >= row.rect.height || y < -_viewport.rect.height) hidden++;
             }
-            _overflow.text = hidden == 0 ? "" : "+" + hidden + " ▾ 已选轨道";
+            _overflow.text = hidden == 0 ? "" : "+" + hidden + " 已选轨道";
             foreach (var contact in _contacts)
             {
                 if (!_tracks.TryGetValue(contact.OwnerUnitId, out var source) || !source.Root.gameObject.activeSelf) continue;

@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using ProjectHero.Core.Compatibility.Authoring;
 using ProjectHero.Core.Compatibility.Runtime;
 using UnityEngine;
 #if UNITY_EDITOR
@@ -88,7 +90,9 @@ namespace ProjectHero.Tests.PlayMode
             UsingProductionScene = true;
         }
 
-        protected IEnumerator LoadMainScene(bool startBattle = true)
+        protected virtual bool UseTwoFighterFixture => false;
+
+        protected IEnumerator LoadMainScene(bool startBattle = true, bool twoFighters = false)
         {
             if (UseLegacyComparisonScene)
             {
@@ -97,7 +101,25 @@ namespace ProjectHero.Tests.PlayMode
             }
             yield return SceneManager.LoadSceneAsync(MainSceneName, LoadSceneMode.Single);
             yield return null;
+            if (UseTwoFighterFixture || twoFighters)
+            {
+                // Timing and command fixtures use the original hero/enemy opening and supply their own extra actors.
+                var source = UnityEngine.Object.FindAnyObjectByType<NewBattleSimulationSource>();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var field = typeof(NewBattleSimulationSource).GetField("_authoredUnits", flags);
+                var roster = (BattleUnitSceneSlot[])field.GetValue(source);
+                foreach (var slot in roster.Where(s => s.SlotId != "hero" && s.SlotId != "enemy"))
+                    slot.SceneView.gameObject.SetActive(false);
+                field.SetValue(source, roster.Where(s => s.SlotId == "hero" || s.SlotId == "enemy").ToArray());
+                typeof(NewBattleSimulationSource).GetField("_obstacleGrid", flags).SetValue(source, null);
+            }
             ResolveBootstrap(startProductionBattle: startBattle);
+            if (startBattle && UseHudAutoPause && Bootstrap.BattleCreated)
+            {
+                // A fast batch renderer can load and bind the HUD before a full logical Tick has elapsed.
+                var view = UnityEngine.Object.FindFirstObjectByType<ProjectHero.UnityView.BattlePresentationView>();
+                if (view?.Model.Decision?.Tick < 0) Bootstrap.DriveFrameForTests(0, 1f / 60);
+            }
             UsingProductionScene = true;
         }
         protected virtual bool UseLegacyComparisonScene => false;

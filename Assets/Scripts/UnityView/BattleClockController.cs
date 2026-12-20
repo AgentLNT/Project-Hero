@@ -74,10 +74,16 @@ namespace ProjectHero.UnityView
         public void Observe(DecisionSnapshot decision, TurnWindowSnapshot window, HudPreviewService preview, EventBatch events)
         {
             if (decision.BattleEnd.IsEnded) { End(); return; }
-            if (window != null && window.WindowId != _observedWindow)
+            if (decision.OwnWindow is { Partner: > 0, OwnerSealed: false, IsAcceptingSubmissions: true } duel)
+            {
+                _observedWindow = duel.WindowId;
+                if (State == BattleClockState.Running)
+                    PauseTactically("决斗开窗，请确认整窗规划", duel.OwnerUnitId);
+            }
+            else if (window != null && window.WindowId != _observedWindow)
             {
                 _observedWindow = window.WindowId;
-                if (AutoPauseOwnWindow && decision.ControlledUnitIds.Any(u => u.Value == window.OwnerUnitId))
+                if (window.Partner == 0 && AutoPauseOwnWindow && decision.ControlledUnitIds.Any(u => u.Value == window.OwnerUnitId))
                     PauseTactically("我方窗口打开", window.OwnerUnitId);
             }
             // Remember new opportunities even when impossible: do not repeatedly interrupt on refresh.

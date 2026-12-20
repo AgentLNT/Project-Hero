@@ -73,6 +73,8 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
         public HudPreviewService HudPreviews => _heldPreviews ?? _simulation.HudPreviewFor(ControllerId);
         public ConcurrentActionSnapshot ConcurrentAction => Snapshot.ConcurrentAction;
         public long LastSubmittedOrdinal { get; private set; }
+        internal string PrepareDuelCommit(CommandRequest request) => IsAwaitingAiDecision ? "VIEW_AI_THINKING"
+            : _simulation.PrepareDuelCommit(ControllerId, request);
         public ViewCommandReceipt ReceiptFor(long targetTick, long ordinal, ProjectHero.Logic.Events.EventBatch events)
         {
             if (IsAwaitingAiDecision || events.Tick != targetTick) return null;
@@ -95,7 +97,8 @@ namespace ProjectHero.Core.Compatibility.Runtime.Input
             get
             {
                 foreach (var window in Snapshot.WindowManager.Windows)
-                    if (window.IsOpen) return window;
+                    if (window.IsOpen) return window.Partner != 0 && DecisionSnapshot.OwnWindow != null
+                        ? DecisionSnapshot.OwnWindow : window;
                 return null;
             }
         }

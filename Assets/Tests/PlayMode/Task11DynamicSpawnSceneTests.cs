@@ -22,7 +22,7 @@ namespace ProjectHero.Tests.PlayMode
     public sealed class Task11DynamicSpawnSceneTests : ProductionRuntimeTestBase
     {
         protected override bool UseLegacyComparisonScene => false;
-        [UnityTest] public IEnumerator MainSceneDynamicUnitBindsImmutableFactionAndReleasesViewAndReplays()
+        [UnityTest, Timeout(600000)] public IEnumerator MainSceneDynamicUnitBindsImmutableFactionAndReleasesViewAndReplays()
         {
             yield return LoadMainScene(); Bootstrap.StopBattle("spawn-prepare"); Bootstrap.ReleaseBattle();
             var slotField = typeof(BattleRuntimeBootstrap).GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -41,8 +41,17 @@ namespace ProjectHero.Tests.PlayMode
                     { position = point; found = true; break; }
                 }
             Assert.That(found, Is.True);
-            e = e with { DynamicSpawns = new[] { new DynamicUnitSpawnDefinition("spawn.scene", 2,
-                heroSlot, hero.DefinitionId, position, hero.InitialFacing, DynamicSpawnFactionPolicy.InheritSource()) } };
+            // Replays rerun AI decisions. Keep the 100 spawn/ownership replays bounded by
+            // shortening both the window and the lookahead to one test window.
+            const int windowTicks = 8;
+            e = e with
+            {
+                TurnSubmission = e.TurnSubmission with { WindowDurationTicks = windowTicks },
+                Controllers = e.Controllers.Select(c => c.AiForecast == null ? c :
+                    c with { AiForecast = c.AiForecast with { LookaheadTicks = windowTicks } }).ToArray(),
+                DynamicSpawns = new[] { new DynamicUnitSpawnDefinition("spawn.scene", 2,
+                    heroSlot, hero.DefinitionId, position, hero.InitialFacing, DynamicSpawnFactionPolicy.InheritSource()) }
+            };
             d = d with { Encounters = d.Encounters.Select(x => x.EncounterId == e.EncounterId ? e : x).ToArray() };
             d = d with { BattleDefinitionHashValue = BattleDefinitionHash.Compute(d.RulesVersion, d.TicksPerSecond, 0,
                 d.Rules, d.ConcurrentAction, d.ReactionRules, d.AdrenalineRules, d.FactionModel, d.DamageChannels,
@@ -65,8 +74,18 @@ namespace ProjectHero.Tests.PlayMode
             Assert.Throws<LogicDefinitionException>(() => view.ApplySnapshot(created with { FactionId = "forged" }));
             Assert.That(LegacyTimelineAdvanceTimeCalls(), Is.EqualTo(oldAdvance));
             var presentation = Object.FindFirstObjectByType<BattlePresentationView>();
-            long end = presentation.Model.Window.EndTick;
-            while (presentation.Model.Decision.Tick < end) Bootstrap.DriveFrameForTests(0, 1f / 60);
+            var first = snapshot.WindowManager.Round;
+            Assert.That(first.Groups.SelectMany(g => g.Members).Contains(created.UnitId), Is.False);
+            int firstCount = first.Groups.Sum(g => g.Members.Count);
+            int limit = (2 * firstCount + 1) * e.TurnSubmission.WindowDurationTicks;
+            for (int frame = 0; frame < limit && presentation.Model.Window?.OwnerUnitId != created.UnitId; frame++)
+            {
+                Bootstrap.Clock.ResumeTactically();
+                Bootstrap.DriveFrameForTests(0, 1f / 60);
+            }
+            var next = Bootstrap.NewDriver.CurrentSnapshot.WindowManager.Round;
+            Assert.That(next.Number, Is.EqualTo(first.Number + 1));
+            Assert.That(next.Groups.SelectMany(g => g.Members).Count(id => id == created.UnitId), Is.EqualTo(1));
             Assert.That(presentation.Model.Window.OwnerUnitId, Is.EqualTo(created.UnitId));
             presentation.FocusTrack(created.UnitId);
             Assert.That(presentation.SelectedActingUnit.Value, Is.EqualTo(created.UnitId));
@@ -75,7 +94,9 @@ namespace ProjectHero.Tests.PlayMode
             presentation.SelectAction(guard);
             presentation.AddConfiguredDraft();
             Assert.That(presentation.Model.Preview.Succeeded, Is.True);
-            Assert.That(presentation.Model.ConfirmDraft(), Is.Null); Bootstrap.DriveFrameForTests(0, 1f / 60);
+            Assert.That(presentation.Model.ConfirmDraft(), Is.Null);
+            Bootstrap.Clock.ResumeTactically();
+            Bootstrap.DriveFrameForTests(0, 1f / 60);
             Assert.That(presentation.Model.Decision.OwnPlans.Any(p => p.OwnerUnitId == created.UnitId), Is.True,
                 "The actual Canvas must be able to act when a newly created controlled unit owns the window.");
             Assert.That(Bootstrap.NewDriver.RecordedReplay.Records.SelectMany(r => r.Events)

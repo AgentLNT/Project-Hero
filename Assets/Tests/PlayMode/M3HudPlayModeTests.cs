@@ -8,6 +8,7 @@ using ProjectHero.Logic.Commands;
 using ProjectHero.Logic.Combat;
 using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Grid;
+using ProjectHero.Logic.Replay;
 using ProjectHero.Logic.Simulation;
 using ProjectHero.Logic.Timeline;
 using ProjectHero.Core.Compatibility.Runtime;
@@ -20,6 +21,7 @@ namespace ProjectHero.Tests.PlayMode
 {
     public sealed class M3HudPlayModeTests : ProductionRuntimeTestBase
     {
+        protected override bool UseTwoFighterFixture => true;
         private object _keyboard;
         private object _inputSettings;
         private object _previousBackgroundBehavior;
@@ -168,6 +170,57 @@ namespace ProjectHero.Tests.PlayMode
             Assert.That(view.Model.StagedReactionCount, Is.EqualTo(1)); Assert.That(view.Model.SubmittedCommands, Is.Zero);
             QueueKey(); yield return null;
         }
+        [UnityTest] public IEnumerator MainSceneDuelPausesUntilAWholePlanIsConfirmed()
+        {
+            yield return LoadMainScene(startBattle: false);
+            var original = ((IBattleSimulationSource)Field(Bootstrap, "_simulationSourceSlot")).BuildSeed();
+            var source = NewGameObject("DuelScenario").AddComponent<Task11SceneScenarioSource>();
+            source.Seed = Task12BSceneEvidenceTests.Configure(original, useHealthThresholds: true, duel: true);
+            Bootstrap.GetType().GetField("_simulationSourceSlot", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(Bootstrap, source);
+            Assert.That(Bootstrap.StartBattle(BattleRuntimeMode.New), Is.True, Bootstrap.StartupRejection);
+            Drive(0);
+            var view = View;
+            var model = view.Model;
+            var hero = model.Decision.ControlledUnitIds.Single();
+            var enemy = new UnitId(model.Decision.VisibleUnits.Single(u => u.UnitId != hero.Value).UnitId);
+            var warm = new ActionSpecId("action.t12b.scene.warm");
+            model.AppendDraft(new AddOrdinaryPlanOperation(1, hero, warm, 1, PrimaryTargetUnitId: enemy));
+            view.ResumePlanning(true);
+            Drive(60);
+            Assert.That(Simulation.AdrenalineLedgerOf(hero).AvailableAdrenaline, Is.EqualTo(1));
+            view.Clock.PauseTactically();
+            Assert.That(model.RequestFormation(WindowCommandKind.Challenge, hero, enemy), Is.Null);
+            view.ResumePlanning(false);
+            Drive(61);
+            Assert.That(Simulation.AdrenalineLedgerOf(hero).AvailableAdrenaline, Is.Zero);
+            Assert.That(Simulation.CurrentSnapshot.WindowManager.FormationLocks.Single().Group.Duel, Is.True);
+            view.Clock.AutoPauseOwnWindow = false;
+            Drive(360);
+            Assert.That(view.Clock.State, Is.EqualTo(BattleClockState.TacticalPlanning));
+            Assert.That(model.Decision.OwnWindow.PartnerSealed, Is.True);
+            Assert.That(model.Decision.VisiblePlans.Any(p => p.OwnerUnitId == enemy.Value && p.SubmittedWindowId == model.Window.WindowId), Is.True);
+            var guard = model.Decision.ActionSetOf(hero).First(a => model.Decision.FindAction(a).Type == ActionType.Guard);
+            model.AppendDraft(new AddOrdinaryPlanOperation(1, hero, guard, 370));
+            Assert.That(model.Preview.Succeeded, Is.True, model.Preview.RejectionCode);
+            Bootstrap.DriveFrameForTests(0, 5);
+            Assert.That(Simulation.Tick, Is.EqualTo(360));
+            view.ResumePlanning(true);
+            Assert.That(view.Clock.State, Is.EqualTo(BattleClockState.Running), model.LastRejection);
+            Bootstrap.DriveFrameForTests(0, 1f / 60);
+            Assert.That(model.Decision.OwnWindow.OwnerSealed, Is.True, model.LastRejection);
+            Assert.That(model.Drafts.State, Is.EqualTo(ScheduleDraftState.Accepted));
+            Assert.That(model.Decision.OwnPlans.Any(p => p.StartTick == 370), Is.True);
+            using var stream = new System.IO.MemoryStream();
+            ReplayFile.Save(stream, Bootstrap.NewDriver.RecordedReplay);
+            stream.Position = 0;
+            using var replay = new ReplayPlayer(source.Seed.Definition);
+            replay.Load(ReplayFile.Load(stream, source.Seed.Definition));
+            replay.Play();
+            while (!replay.IsComplete && replay.Deviation == null) replay.AdvanceOneTick();
+            Assert.That(replay.Deviation, Is.Null);
+            Assert.That(replay.CurrentSnapshot.ComputeHash(), Is.EqualTo(Simulation.CurrentSnapshot.ComputeHash()));
+        }
+
         [UnityTest] public IEnumerator ConcurrentWaitsForAuthoritativeReceiptThenAllowsGuardInForeignWindow()
         {
             yield return LoadMainScene(); var view = UnityEngine.Object.FindFirstObjectByType<BattlePresentationView>(); var model = view.Model;

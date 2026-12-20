@@ -35,6 +35,18 @@ namespace ProjectHero.UnityView
         public ReactionFeasibility ReactionFeasibility(ReactionPlacement placement) => HudPreviews.PreviewReactionPlacement(placement,
             Drafts.HasIntent ? Drafts.Operations : Array.Empty<ScheduleEditOperation>(), StagedReactions);
         private long _stagedConcurrentWindow, _concurrentTick, _concurrentOrdinal;
+        private CommandRequest _stagedFormation;
+
+        public string RequestFormation(WindowCommandKind kind, UnitId actor, UnitId target = default)
+        {
+            if (!CanPlan || Decision.OwnWindow?.OwnerUnitId != actor.Value) return LastRejection = "WINDOW_NO_SUBMISSION_AUTHORITY";
+            var request = new CommandRequest(LockLine, new WindowCommandScope(new WindowId(Window.WindowId)),
+                new WindowCommandPayload(kind, actor, target));
+            if (_clock?.State != BattleClockState.TacticalPlanning) return Submit(request);
+            _stagedFormation = request;
+            LastCommandStatus = "锁组待恢复提交";
+            return LastRejection = null;
+        }
         private bool _concurrentPauseRequested;
         public string ConcurrentStatus { get; private set; }
         public bool ConcurrentPending => _stagedConcurrentWindow != 0 || _concurrentOrdinal != 0;
@@ -87,6 +99,8 @@ namespace ProjectHero.UnityView
             _pendingCommands.Clear(); LastCommandStatus = null;
             _stagedConcurrentWindow = _concurrentTick = _concurrentOrdinal = 0; ConcurrentStatus = null; PauseForConcurrentReceipt = false;
             _concurrentPauseRequested = false;
+            _stagedFormation = null;
+            _confirmedDuel = null;
             _pendingReactions.Clear(); _reactionStatuses.Clear();
             Synchronize(new EventBatch(-1, Array.Empty<LogicEvent>()));
         }
@@ -158,9 +172,42 @@ namespace ProjectHero.UnityView
             }
             return code;
         }
+        private CommandRequest _confirmedDuel;
+        public string PrepareDuelOnPause()
+        {
+            _confirmedDuel = null;
+            if (Decision.OwnWindow is not { Partner: > 0, OwnerSealed: false } duel) return null;
+            var ops = Array.AsReadOnly(Drafts.Operations.ToArray());
+            var request = new CommandRequest(LockLine, new WindowCommandScope(new WindowId(duel.WindowId)),
+                new WindowCommandPayload(WindowCommandKind.CommitDuel, new UnitId(duel.OwnerUnitId)) { DuelPlan = ops });
+            var error = _ports.Logic is RuntimeViewLogicPort port ? port.PrepareDuelCommit(request) : "VIEW_INPUT_UNAVAILABLE";
+            if (error == null) _confirmedDuel = request;
+            return LastRejection = error;
+        }
+
         public string SubmitOnResume()
         {
             string error = null;
+            if (_confirmedDuel != null)
+            {
+                var request = _confirmedDuel;
+                _confirmedDuel = null;
+                error = Submit(request);
+                if (error != null) return error;
+                if (Drafts.HasIntent)
+                {
+                    Drafts.State = ScheduleDraftState.AwaitingAcceptance;
+                    _pendingTick = request.TargetTick;
+                    _pendingOrdinal = (_ports.Logic as IViewCommandReceiptPort)?.LastSubmittedOrdinal ?? 0;
+                }
+            }
+            if (_stagedFormation != null)
+            {
+                var request = _stagedFormation;
+                _stagedFormation = null;
+                error = Submit(request);
+                if (error != null) return error;
+            }
             if (_stagedReactions.Count > 0)
             {
                 var combined = HudPreviews.PreviewDefensePlacements(Drafts.State == ScheduleDraftState.AwaitingResume ? Drafts.Operations : Array.Empty<ScheduleEditOperation>(), StagedReactions);

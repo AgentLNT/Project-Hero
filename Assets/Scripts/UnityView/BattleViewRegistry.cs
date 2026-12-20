@@ -72,8 +72,20 @@ namespace ProjectHero.UnityView
                     var slot = slotsByUnit[unit.UnitId];
                     if (!mapping.SlotToFaction.TryGetValue(slot, out var faction))
                         throw new LogicDefinitionException("VIEW_SLOT_BINDING_INVALID", slot.Value);
+                    bool created = _createdViews.Contains(view);
+                    if (!created && !unit.Traits.IsCombatant && grid != null && seed != null)
+                    {
+                        var model = view.GetComponentInChildren<FootprintModelView>(true);
+                        if (model != null)
+                        {
+                            view.Configure(slot.Value, grid);
+                            view.ConfigureBody(model.transform, null);
+                            var definition = seed.Definition.FindUnit(new UnitDefinitionId(unit.DefinitionId));
+                            view.ConfigureFootprintModel(model, seed.Definition.FindVolume(definition.VolumeSpecId));
+                        }
+                    }
                     view.Bind(new UnitId(unit.UnitId), faction, unit);
-                    if (_createdViews.Contains(view)) view.ApplySnapshot(unit);
+                    if (created || !unit.Traits.IsCombatant) view.ApplySnapshot(unit);
                 }
             Feedback.Reset();
 

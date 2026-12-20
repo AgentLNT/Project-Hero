@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using ProjectHero.Core.Compatibility.Runtime;
 using ProjectHero.Core.Compatibility.Runtime.Input;
 using ProjectHero.Logic.Actions;
@@ -14,6 +15,7 @@ using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Initialization;
 using ProjectHero.Logic.Snapshots;
 using ProjectHero.Logic.Timeline;
+using ProjectHero.Logic.Turns;
 using ProjectHero.UnityView.Replay;
 using TMPro;
 using Unity.Profiling;
@@ -137,7 +139,11 @@ namespace ProjectHero.UnityView
             if (unit.Traits.Kind == UnitKind.Wall) return "墙 " + id;
             if (unit.Traits.Kind == UnitKind.Object) return "物件 " + id;
             string group = TrackSelectionModel.Group(Model.Decision, id) switch { 0 => "我方", 1 => "友方", 3 => "敌方", _ => "中立" };
-            return group + " · 单位 " + id;
+            var definition = Model.Decision.Definition.FindUnit(new UnitDefinitionId(unit.DefinitionId));
+            string[] temperaments = { "", "迟缓", "审慎", "从容", "果决", "急躁" };
+            string trait = definition.BaseInitiative > 0 && definition.BaseInitiative < temperaments.Length
+                ? $" · {temperaments[definition.BaseInitiative]}（先攻 {definition.Initiative}）" : "";
+            return group + " · 单位 " + id + trait;
         }
         public void SelectTrack(long id, bool control)
         {
@@ -173,7 +179,7 @@ namespace ProjectHero.UnityView
         {
             ReactionView?.CancelSelection();
             _candidate = null; CandidatePreview = null; _editingDraft = 0; _selectedAction = default; _selectedReaction = 0;
-            _selectedDodgePreview = null; _target = default; _grid?.ClearAttackPreview(); RenderPreview();
+            _selectedDodgePreview = null; _target = default; _grid?.ClearTargetPreview(); RenderPreview();
         }
         public void ConfigureFeedback(BattleFeedbackPlayer player) => _feedbackPlayer = player;
         public void ConfigureFootprints(BattleFootprintView footprints) => _footprints = footprints;
@@ -333,6 +339,7 @@ namespace ProjectHero.UnityView
             BindReplay();
             var encounter = Model.Decision.Definition.FindEncounter(Runtime.NewDriver.ReplayHeader.EncounterId);
             _useTriangleOccupancy = encounter.UseTriangleOccupancy;
+            _grid.FormationRadius = encounter.FormationRadius;
             _grid.BindBoundary(encounter.GridBoundary);
             _footprints?.Bind(Model.Decision.Definition); _footprints?.Consume(Model.Decision.VisibleUnits);
             RebuildOwnerActions();
@@ -372,6 +379,21 @@ namespace ProjectHero.UnityView
                 var size = button.GetComponent<UnityEngine.UI.LayoutElement>(); size.minHeight = size.preferredHeight = 28;
                 _actionButtons.Add(button);
             }
+            if (_grid.FormationRadius <= 0) return;
+            _actionButtons.Add(CreateButton(_actions, "强制结组", () => {
+                Model.RequestFormation(WindowCommandKind.ForceFormation, _owner); RenderPreview();
+            }));
+            _actionButtons.Add(CreateButton(_actions, "挑战 · 1 肾上腺素", () => {
+                CancelConfiguration(); Clear(_targetButtons);
+                foreach (var unit in Model.Decision.VisibleUnits.Where(u => u.IsAlive && u.Traits.IsCombatant))
+                {
+                    var id = new UnitId(unit.UnitId);
+                    if (Model.Decision.Classify(_owner, id) != ProjectHero.Logic.Factions.UnitRelation.Hostile) continue;
+                    _targetButtons.Add(CreateButton(_actions, "挑战 " + UnitLabel(id.Value), () => {
+                        Model.RequestFormation(WindowCommandKind.Challenge, _owner, id); Clear(_targetButtons); RenderPreview();
+                    }));
+                }
+            }));
         }
         public void Consume(EventBatch events, LogicSnapshot snapshot)
         {
@@ -401,7 +423,7 @@ namespace ProjectHero.UnityView
         {
             if (!CanConfigurePrimary) return;
             ReactionView?.CancelSelection();
-            _grid?.ClearAttackPreview();
+            _grid?.ClearTargetPreview();
             _candidate = null; CandidatePreview = null; _editingDraft = 0; _requestedStart = null; _draftDestination = null;
             _selectedAction = action; _selectedReaction = 0; _selectedDodgePreview = null; _target = default; Clear(_targetButtons);
             _hud?.ResetStart();
@@ -426,7 +448,7 @@ namespace ProjectHero.UnityView
             if (_candidate == null || !Model.CanPlan) return;
             if (_editingDraft == 0) Model.AppendDraft(_candidate);
             _editingDraft = 0; _candidate = null; CandidatePreview = null; _selectedAction = default;
-            _grid?.ClearAttackPreview();
+            _grid?.ClearTargetPreview();
             _hud?.Refresh(); RenderPreview();
         }
         public void EditConfiguredDraft(long id)
@@ -446,7 +468,8 @@ namespace ProjectHero.UnityView
             if (Clock.State == BattleClockState.Running) Clock.PauseTactically();
             else if (Clock.State == BattleClockState.TacticalPlanning)
             {
-                if (Model.HasDraft && Model.Drafts.State != ScheduleDraftState.AwaitingResume) _hud.ShowResumeChoice();
+                if (Model.Decision.OwnWindow is { Partner: > 0, OwnerSealed: false }) ResumePlanning(true);
+                else if (Model.HasDraft && Model.Drafts.State != ScheduleDraftState.AwaitingResume) _hud.ShowResumeChoice();
                 else ResumePlanning(false);
             }
             Render();
@@ -455,6 +478,7 @@ namespace ProjectHero.UnityView
         {
             if (Clock.State != BattleClockState.TacticalPlanning || Model.IsAwaitingAiDecision) return;
             if (apply && Model.HasDraft && Model.ConfirmDraft() != null) return;
+            if (Model.PrepareDuelOnPause() != null) { RenderPreview(); return; }
             Runtime.NewDriver.ResumeTactically();
             string code = Model.SubmitOnResume();
             if (code != null) Clock.PauseTactically("排程未提交，请调整");
@@ -480,6 +504,8 @@ namespace ProjectHero.UnityView
             if (_refreshElapsed >= 0.1f) { _refreshElapsed = 0; Render(); }
             if (ReactionView?.AwaitingDestination == true)
             {
+                ClearMoveHover();
+                _grid?.ClearTargetPreview();
                 if (Model.CanPlan && !_hud.ResumeChoiceVisible && Mouse.current?.leftButton.wasPressedThisFrame == true && _camera != null
                     && _camera.pixelRect.Contains(Mouse.current.position.ReadValue()) && !(EventSystem.current?.IsPointerOverGameObject() ?? false)
                     && _grid.TryPick(_camera.ScreenPointToRay(Mouse.current.position.ReadValue()), out var landing)) ReactionView.SelectDestination(landing);
@@ -496,20 +522,83 @@ namespace ProjectHero.UnityView
             }
             if (!Model.CanPlan || !Model.ActionPanelVisible || string.IsNullOrEmpty(_selectedAction.Value)
                 || _hud.ResumeChoiceVisible || Mouse.current == null || _camera == null)
-            { _grid?.ClearAttackPreview(); return; }
+            { ClearMoveHover(); _grid?.ClearTargetPreview(); return; }
             var spec = Model.Decision.FindAction(_selectedAction);
             var pointer = Mouse.current.position.ReadValue();
             if (!_camera.pixelRect.Contains(pointer) || (EventSystem.current?.IsPointerOverGameObject() ?? false))
-            { _grid.ClearAttackPreview(); return; }
+            { ClearMoveHover(); _grid.ClearTargetPreview(); return; }
             Ray ray = _camera.ScreenPointToRay(pointer);
             if (spec.Type == ActionType.Attack)
             {
-                if (!TryPickFootprint(ray, out var cell, out var triangle)) { _grid.ClearAttackPreview(); return; }
+                ClearMoveHover();
+                if (!TryPickFootprint(ray, out var cell, out var triangle)) { _grid.ClearTargetPreview(); return; }
                 PreviewAttackCell(cell, triangle);
                 if (Mouse.current.leftButton.wasPressedThisFrame) SelectAttackTarget(cell, triangle);
             }
-            else if (spec.Type == ActionType.Move && Mouse.current.leftButton.wasPressedThisFrame && _grid.TryPick(ray, out var destination))
-                DraftAction(destination, _requestedStart);
+            else if (spec.Type == ActionType.Move && _grid.TryPick(ray, out var destination))
+            {
+                _grid.ShowFormationRadius(destination);
+                PreviewInitiative(destination);
+                if (Mouse.current.leftButton.wasPressedThisFrame) DraftAction(destination, _requestedStart);
+            }
+            else { ClearMoveHover(); _grid.ClearTargetPreview(); }
+        }
+
+        private LogicSnapshot _hoverSnapshot;
+        private InitiativeMovePreview _initiativePreview;
+        private (long Owner, GridPoint Point)? _hoverCell;
+        private string _hoverHint;
+        private Task<IReadOnlyList<InitiativeChange>> _hoverTask;
+        private LogicSnapshot _submittedSnapshot;
+        private (long Owner, GridPoint Point) _submittedCell;
+
+        private void ClearMoveHover()
+        {
+            if (!_hoverCell.HasValue) return;
+            _hoverCell = null;
+            _hoverHint = null;
+            RenderPreview();
+        }
+
+        private void PreviewInitiative(GridPoint destination)
+        {
+            var snapshot = Runtime.NewDriver.CurrentSnapshot;
+            var manager = snapshot.WindowManager;
+            if (manager.Round == null) return;
+            if (_hoverSnapshot != snapshot)
+            {
+                _hoverSnapshot = snapshot;
+                _hoverCell = null;
+                var members = Model.Decision.VisibleUnits.Where(u => u.IsAlive && u.Traits.Control != UnitControl.Passive)
+                    .Select(u => new InitiativeMember(u.UnitId, new GridPoint(u.X, u.Y),
+                        Model.Decision.Definition.FindUnit(new UnitDefinitionId(u.DefinitionId)).Initiative)).ToArray();
+                _initiativePreview = members.Length <= 12
+                    ? new InitiativeMovePreview(members, _grid.FormationRadius, manager.Round, manager.FormationLocks)
+                    : null;
+            }
+            var key = (_owner.Value, destination);
+            if (_hoverCell != key)
+            {
+                _hoverCell = key;
+                _hoverHint = null;
+                RenderPreview();
+            }
+            if (_hoverTask != null)
+            {
+                if (!_hoverTask.IsCompleted) return;
+                var result = _hoverTask.GetAwaiter().GetResult();
+                _hoverTask = null;
+                if (_submittedSnapshot == snapshot && _submittedCell == key)
+                {
+                    _hoverHint = string.Join("，", result.Select(change => $"单位 {change.UnitId} {(change.Earlier ? "↑" : "↓")}"));
+                    RenderPreview();
+                }
+            }
+            if (_hoverHint != null || _initiativePreview == null) return;
+            var preview = _initiativePreview;
+            _submittedCell = key;
+            _submittedSnapshot = snapshot;
+            _hoverTask = Task.Run(() => preview.ChangesFor(key.Value, destination));
         }
 
         private bool FootprintContains(UnitSnapshot unit, GridPoint position, GridDirection facing, GridPoint cell, TrianglePoint? triangle)
@@ -581,10 +670,15 @@ namespace ProjectHero.UnityView
             using var sample = RenderMarker.Auto();
             var decision = Model.Decision;
             var text = new StringBuilder();
+            if (Runtime.NewDriver.CurrentSnapshot.WindowManager.Round is { } round)
+            {
+                text.Append("第 ").Append(round.Number).Append(" 轮　");
+                text.AppendLine(string.Join(" → ", round.Groups.Select(g => string.Join(g.Duel ? "＝" : "·", g.Members))));
+            }
             foreach (var unit in decision.VisibleUnits)
             {
                 if (!unit.Traits.IsCombatant) continue;
-                text.Append("单位 ").Append(unit.UnitId).Append("  生命 ").Append(unit.HealthQ10 / 1024f)
+                text.Append(UnitLabel(unit.UnitId)).Append("  生命 ").Append(unit.HealthQ10 / 1024f)
                     .Append("  ").Append(unit.StateValue);
                 foreach (var ledger in Model.Adrenaline)
                     if (ledger.UnitId == unit.UnitId)
@@ -603,7 +697,8 @@ namespace ProjectHero.UnityView
             _cancel.interactable = Model.CanPlan && Model.Drafts.State != ScheduleDraftState.AwaitingAcceptance;
             _concurrent.interactable = Model.CanPlan && Model.Facts.Permission == HudSubmissionPermission.CanIntervene && !Model.ConcurrentPending;
             _concurrent.GetComponentInChildren<TMP_Text>().text = Model.ConcurrentPending ? Model.ConcurrentStatus : Model.Facts.Permission == HudSubmissionPermission.Intervened ? "已介入" : "介入";
-            if (_pauseLabel != null) _pauseLabel.text = Clock.State == BattleClockState.TacticalPlanning ? "继续时间" : "暂停并规划";
+            if (_pauseLabel != null) _pauseLabel.text = Model.Decision.OwnWindow is { Partner: > 0, OwnerSealed: false }
+                ? "确认整窗并继续" : Clock.State == BattleClockState.TacticalPlanning ? "继续时间" : "暂停并规划";
             _debug.transform.parent.gameObject.SetActive((Debug.isDebugBuild || Application.isEditor)
                 && _developerReplayPanel != null && _developerReplayPanel.activeSelf && _debugLines.Count > 0);
             _debug.overflowMode = TextOverflowModes.Truncate;
@@ -622,6 +717,29 @@ namespace ProjectHero.UnityView
             if (Model.Decision.BattleEnd.IsEnded)
             { _previewText.text = "Battle finished: " + Model.Decision.BattleEnd.ResultCode; return; }
             var text = new StringBuilder();
+            if (Model.Decision.OwnWindow is { Partner: > 0 } duel)
+            {
+                text.Append("决斗对手 ").Append(duel.Partner).AppendLine();
+                var mine = Model.Decision.VisibleUnits.First(u => u.UnitId == duel.OwnerUnitId);
+                var other = Model.Decision.VisibleUnits.First(u => u.UnitId == duel.Partner);
+                bool revealed = duel.PartnerSealed && (duel.OwnerSealed ||
+                    Model.Decision.Definition.FindUnit(new UnitDefinitionId(mine.DefinitionId)).Initiative >
+                    Model.Decision.Definition.FindUnit(new UnitDefinitionId(other.DefinitionId)).Initiative);
+                if (revealed)
+                {
+                    var hand = Model.Decision.VisiblePlans.Where(p => p.OwnerUnitId == duel.Partner && p.SubmittedWindowId == duel.WindowId)
+                        .OrderBy(p => p.StartTick).ToArray();
+                    if (hand.Length == 0) text.AppendLine("对手本窗无剩余动作");
+                    foreach (var p in hand)
+                    {
+                        text.Append($"{p.StartTick}–{p.EndTick}　{M1HudView.ActionName(p.ActionSpecId)}");
+                        if (p.HasDestination) text.Append($"　落点 ({p.DestinationX}, {p.DestinationY})");
+                        if (p.PrimaryTargetUnitId != 0) text.Append($"　目标 {p.PrimaryTargetUnitId}");
+                        text.AppendLine($"　方向 {(GridDirection)p.Facing}");
+                    }
+                }
+                else text.AppendLine("对手规划尚未亮出");
+            }
             if (!string.IsNullOrEmpty(_selectedAction.Value) && Model.Decision.FindAction(_selectedAction)?.Type == ActionType.Attack)
                 text.Append("战场指向显示红色攻击范围，点击确定方向与目标。\n");
             if (_selectedReaction != 0 && _selectedDodgePreview != null)
@@ -684,6 +802,8 @@ namespace ProjectHero.UnityView
                 else text.Append(capability.CanBlock ? "Can Block " : "").Append(capability.CanDodge ? "Can Dodge " : "");
                 if (capability.IsInRecovery) text.Append(" (in recovery)");
             }
+            if (_hoverCell.HasValue && _selectedAction.Value != null && Model.Decision.FindAction(_selectedAction)?.Type == ActionType.Move
+                && !string.IsNullOrEmpty(_hoverHint)) text.Append("\n按当前站位，下轮可能变动　").Append(_hoverHint);
             _previewText.text = text.ToString();
         }
         private static string M4StopReason(ProjectHero.Logic.Combat.ForcedDisplacementStopReason reason) => reason switch

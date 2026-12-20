@@ -20,14 +20,18 @@ namespace ProjectHero.UnityView
         private long _lastSequence;
         private readonly HashSet<long> _triggered = new HashSet<long>();
         private readonly HashSet<long> _dodged = new HashSet<long>();
+        private readonly HashSet<long> _attackPlans = new HashSet<long>();
         public event Action<CombatFeedbackCue> FeedbackRequested;
         public int BattleEndFeedbackCount { get; private set; }
-        public void Reset() { _lastSequence = 0; _triggered.Clear(); _dodged.Clear(); BattleEndFeedbackCount = 0; }
+        public void Reset() { _lastSequence = 0; _triggered.Clear(); _dodged.Clear(); _attackPlans.Clear(); BattleEndFeedbackCount = 0; }
         public void Consume(LogicEvent fact)
         {
             if (fact == null || fact.Sequence <= _lastSequence) return;
             _lastSequence = fact.Sequence;
+            if (fact is ActionPlanCreatedEvent created && created.ActionType == (int)ActionType.Attack) _attackPlans.Add(created.ActionPlanId);
+            if (fact is ActionPlanTerminatedEvent done) _attackPlans.Remove(done.ActionPlanId);
             CombatFeedbackCue cue = null;
+            if (fact is ActionPlanLockedEvent locked && _attackPlans.Remove(locked.ActionPlanId)) cue = new CombatFeedbackCue("Attack", locked.OwnerUnitId, locked.ActionPlanId, fact);
             if (fact is ReactionTriggeredEvent trigger && _triggered.Add(trigger.ReactionActionPlanId))
                 cue = new CombatFeedbackCue(((ActionType)trigger.ReactionType).ToString(), trigger.DefenderUnitId,
                     trigger.ReactionActionPlanId, fact);

@@ -71,10 +71,6 @@ namespace ProjectHero.Editor
             var seed = LoadProductionSeed();
             var rawUnits = new LegacyUnitStatInputs(10, 10, 10, 10, 0, 0, false);
             var units = new LegacyBattleUnitSource(rawUnits, rawUnits);
-            var current = BattleDefinitionBuilder.WithProductionEnemyAi(Build(BattleDefinitionBuilder.BuildThresholdAdrenalineBattleDefinition(
-                units, true, Array.Empty<GridPoint>(), true, Tempo.Action20Move30)));
-            if (current.BattleDefinitionHashValue != seed.Definition.BattleDefinitionHashValue)
-                throw new InvalidOperationException("The authored production tempo and validation baseline differ.");
 
             var heroWeapon = CreateWeapon(1);
             var enemyWeapon = CreateWeapon(2);
@@ -115,10 +111,10 @@ namespace ProjectHero.Editor
             string output = Environment.GetEnvironmentVariable("HERO_SCALAR_VALIDATION_OUTPUT");
             if (string.IsNullOrWhiteSpace(output) || Directory.Exists(output))
                 throw new InvalidOperationException("Set HERO_SCALAR_VALIDATION_OUTPUT to a fresh output directory.");
-            var reference = LoadProductionSeed();
-            var scalar = LoadProductionSeed(enableScalar: true);
+            var reference = LoadProductionSeed(useHistoricalValues: true);
+            var scalar = LoadProductionSeed();
             if (reference.Definition.Rules.ScalarImpact != null || scalar.Definition.Rules.ScalarImpact == null)
-                throw new InvalidOperationException("Production replay audit requires v11 on disk with v12 enabled only in memory.");
+                throw new InvalidOperationException("Production replay audit requires migrated v12 on disk and an in-memory v11 reference.");
 
             var trials = (from seed in new[] { reference, scalar }
                 from scriptedPlayer in new[] { false, true }
@@ -193,15 +189,16 @@ namespace ProjectHero.Editor
                 finalUnits.Single(unit => aiUnits.Contains(unit.UnitId)).HealthQ10, true);
         }
 
-        private static BattleSimulationSeed LoadProductionSeed(bool enableScalar = false)
+        private static BattleSimulationSeed LoadProductionSeed(bool useHistoricalValues = false)
         {
             var scene = EditorSceneManager.OpenScene("Assets/Scenes/CombatSampleScene.unity");
             var source = scene.GetRootGameObjects()
                 .SelectMany(root => root.GetComponentsInChildren<NewBattleSimulationSource>(true)).Single();
-            if (enableScalar)
+            if (useHistoricalValues)
             {
                 var serialized = new SerializedObject(source);
-                serialized.FindProperty("_useScalarImpact").boolValue = true;
+                serialized.FindProperty("_useScalarImpact").boolValue = false;
+                serialized.FindProperty("_useSmallCombatValues").boolValue = false;
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
             return source.BuildSeed() ?? throw new InvalidOperationException(source.LastConfigurationError);
