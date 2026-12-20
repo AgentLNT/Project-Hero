@@ -20,3 +20,20 @@ MonoBehaviour:
     Actions: {fileID: 11400000, guid: d09b70a28dd2ced43bf159a1a12b29bf, type: 2}
   - Volume: {fileID: 11400000, guid: faaf1464668507348836395402a34bca, type: 2}
     Actions: {fileID: 11400000, guid: 6e64b254bcf0a25428f0efc237c0f7bf, type: 2}
+  SmallValueTechniques:
+  - ActionId: quick_slash
+    Recipe: 1
+    BaseStrengthQ10: 1024
+    GrowthAttribute: 1
+  - ActionId: heavy_smash
+    Recipe: 2
+    BaseStrengthQ10: 2048
+    GrowthAttribute: 0
+  - ActionId: wide_cleave
+    Recipe: 1
+    BaseStrengthQ10: 768
+    GrowthAttribute: 1
+  - ActionId: spear_thrust
+    Recipe: 0
+    BaseStrengthQ10: 1024
+    GrowthAttribute: 1

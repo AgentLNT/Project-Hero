@@ -17,7 +17,8 @@ namespace ProjectHero.Authoring
         private static readonly FactionId EnvironmentFaction = new("environment");
 
         public static BattleDefinitionBuildResult WithAuthoredUnits(BattleDefinition source,
-            EncounterDefinitionId encounterId, IReadOnlyList<BattleUnitPlacement> placements, bool replaceRoster = false)
+            EncounterDefinitionId encounterId, IReadOnlyList<BattleUnitPlacement> placements, bool replaceRoster = false,
+            bool useSmallCombatValues = false)
         {
             if (placements == null || placements.Count == 0)
             {
@@ -197,7 +198,7 @@ namespace ProjectHero.Authoring
             };
             AddIfError(errors, DynamicUnitSpawnDefinition.ValidateAll(definition, encounter), encounterId.Value);
             if (errors.HasErrors) return BattleDefinitionBuildResult.Failed(errors, null);
-            return WithMainHandEquipment(definition, encounter, placements, errors);
+            return WithMainHandEquipment(WithPreviousScalarRules(definition), encounter, placements, errors, useSmallCombatValues);
         }
 
         private static bool SameVolume(VolumeSpec first, VolumeSpec second)

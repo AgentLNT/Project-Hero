@@ -22,6 +22,9 @@ namespace ProjectHero.Authoring
         public WeaponBattleProfile MainHand;
         [Range(1, 5)] public int Strength = 1;
         [Range(1, 5)] public int Agility = 1;
+        [Range(1, 5)] public int Constitution = 1;
+        public InitiativeTemperament Temperament = InitiativeTemperament.从容;
+        [Min(0)] public int InitiativeTraining;
         [Tooltip("场景中的视觉模型。")]
         public GameObject VisualPrefab;
         public string VolumeId = "unit_volume.hex.radius_1";
@@ -83,6 +86,8 @@ namespace ProjectHero.Authoring
         public CombatAttributesV05 WeaponAttributes { get; }
     }
 
+    public enum InitiativeTemperament { 迟缓 = 1, 审慎, 从容, 果决, 急躁 }
+    public enum BattleGrowthChoice { 保留, 力量, 敏捷, 体魄, 先攻 }
     public enum BattleUnitController { None, Player, EnemyAi }
     public enum BattleUnitFaction { Hero, Monster }
 
@@ -96,7 +101,7 @@ namespace ProjectHero.Authoring
         public BattleUnitFaction Faction;
         public BattleUnitController Controller;
 
-        public BattleUnitPlacement Read(WeaponBattleProfile mainHandOverride = null)
+        public BattleUnitPlacement Read(WeaponBattleProfile mainHandOverride = null, BattleGrowthChoice growth = BattleGrowthChoice.保留)
             => new(new EncounterSlotId(SlotId), Profile == null ? null : Profile.BuildDefinition(),
                 new GridPoint(Position.x, Position.y), Facing,
                 Faction == BattleUnitFaction.Monster ? FactionIds.Monster : FactionIds.Hero,
@@ -107,6 +112,8 @@ namespace ProjectHero.Authoring
                     _ => default
                 }, Profile == null ? null : Profile.BuildCustomVolume(), Profile == null ? null : Profile.SkillSet,
                 mainHandOverride != null ? mainHandOverride : Profile?.MainHand,
-                Profile == null ? null : new CombatAttributesV05(Profile.Strength, Profile.Agility));
+                Profile == null ? null : new CombatAttributesV05(Profile.Strength + (growth == BattleGrowthChoice.力量 ? 1 : 0),
+                    Profile.Agility + (growth == BattleGrowthChoice.敏捷 ? 1 : 0),
+                    Profile.Constitution + (growth == BattleGrowthChoice.体魄 ? 1 : 0)));
     }
 }

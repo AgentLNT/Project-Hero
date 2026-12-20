@@ -58,7 +58,7 @@ namespace ProjectHero.Authoring
                     : controller).ToArray())
             }).ToArray());
             string version = source.RulesVersion + "-utility-ai";
-            return source with
+            return WithPreviousScalarRules(source with
             {
                 RulesVersion = version,
                 Encounters = encounters,
@@ -68,7 +68,60 @@ namespace ProjectHero.Authoring
                     source.AdrenalineRules, source.FactionModel, source.DamageChannels, source.ImpactProfiles, source.Units,
                     source.Actions, source.AttackPatterns, source.Volumes, source.MovementPatterns, source.ActionSets,
                     source.StatusEffects, encounters, source.DefaultDynamicSpawnPolicy)
+            });
+        }
+
+        public static BattleDefinition WithInitiativeRounds(BattleDefinition source, EncounterDefinitionId encounterId,
+            int radius, IReadOnlyDictionary<string, BattleUnitProfile> profiles, EncounterSlotId trainedSlot = default)
+        {
+            var byId = new Dictionary<UnitDefinitionId, BattleUnitProfile>();
+            foreach (var slot in source.FindEncounter(encounterId).Slots)
+                if (profiles.TryGetValue(slot.SlotId.Value, out var profile))
+                    byId[slot.DefinitionId] = profile;
+            var catalog = source.Units.Select(u => byId.TryGetValue(u.UnitDefinitionId, out var p)
+                ? u with { BaseInitiative = (int)p.Temperament, InitiativeTraining = p.InitiativeTraining }
+                : u with { BaseInitiative = (int)InitiativeTemperament.从容 }).ToDictionary(u => u.UnitDefinitionId);
+            var slots = source.FindEncounter(encounterId).Slots.ToArray();
+            int trained = Array.FindIndex(slots, s => s.SlotId == trainedSlot);
+            if (trained >= 0)
+            {
+                var unit = catalog[slots[trained].DefinitionId];
+                var id = new UnitDefinitionId(unit.UnitDefinitionId.Value + ".initiative_training");
+                catalog.Add(id, unit with { UnitDefinitionId = id, InitiativeTraining = checked(unit.InitiativeTraining + 1) });
+                slots[trained] = slots[trained] with { DefinitionId = id };
+            }
+            var units = Array.AsReadOnly(catalog.Values.OrderBy(u => u.UnitDefinitionId.Value, StringComparer.Ordinal).ToArray());
+            var encounters = Array.AsReadOnly(source.Encounters.Select(e => e.EncounterId == encounterId
+                ? e with { FormationRadius = radius, Slots = Array.AsReadOnly(slots) } : e).ToArray());
+            const string version = "battle-def-v13-initiative";
+            return source with
+            {
+                RulesVersion = version, Units = units, Encounters = encounters, PriorReplayDefinition = source,
+                BattleDefinitionHashValue = BattleDefinitionHash.Compute(version, source.TicksPerSecond,
+                    LegacyIdMigrationManifest.LibraryVolumes.Count, source.Rules, source.ConcurrentAction, source.ReactionRules,
+                    source.AdrenalineRules, source.FactionModel, source.DamageChannels, source.ImpactProfiles, units,
+                    source.Actions, source.AttackPatterns, source.Volumes, source.MovementPatterns, source.ActionSets,
+                    source.StatusEffects, encounters, source.DefaultDynamicSpawnPolicy)
             };
+        }
+
+        private static BattleDefinition WithPreviousScalarRules(BattleDefinition definition)
+        {
+            if (definition.Rules.ScalarImpact?.AlignDisplacement != true) return definition;
+            var oldRules = definition.Rules with
+            {
+                ScalarImpact = definition.Rules.ScalarImpact with { AlignDisplacement = false }
+            };
+            var previous = definition with
+            {
+                Rules = oldRules,
+                BattleDefinitionHashValue = BattleDefinitionHash.Compute(definition.RulesVersion, definition.TicksPerSecond,
+                    LegacyIdMigrationManifest.LibraryVolumes.Count, oldRules, definition.ConcurrentAction, definition.ReactionRules,
+                    definition.AdrenalineRules, definition.FactionModel, definition.DamageChannels, definition.ImpactProfiles,
+                    definition.Units, definition.Actions, definition.AttackPatterns, definition.Volumes, definition.MovementPatterns,
+                    definition.ActionSets, definition.StatusEffects, definition.Encounters, definition.DefaultDynamicSpawnPolicy)
+            };
+            return definition with { PriorReplayDefinition = previous };
         }
 
         public enum MainBattleTempo
@@ -426,7 +479,7 @@ namespace ProjectHero.Authoring
                 };
             }
 
-            return BattleDefinitionBuildResult.Success(definition, warnings);
+            return BattleDefinitionBuildResult.Success(WithPreviousScalarRules(definition), warnings);
         }
 
         private static void ApplyWeaponProfile(WeaponBattleProfile weapon, string actionSetId,

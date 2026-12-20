@@ -57,7 +57,14 @@ namespace ProjectHero.Authoring.Tests
             Assert.That(baseline.Succeeded, Is.True, string.Join(", ", baseline.ErrorCodes()));
             var definition = baseline.Definition;
             Assert.That(definition.Units.All(unit => unit.InitialHealth == 50 && unit.ActionSpeed == 24 && unit.MoveSpeed == 20), Is.True);
-            Assert.That(definition.PriorReplayDefinition.PriorReplayDefinition.Units.All(unit => unit.InitialHealth == 200), Is.True);
+            var historical = BattleDefinitionBuilder.BuildScalarImpactBattleDefinition(source, walls, Tempo.Action24Move20,
+                rules with { AlignDisplacement = false }).Definition;
+            Assert.That(definition.PriorReplayDefinition.BattleDefinitionHashValue, Is.EqualTo(historical.BattleDefinitionHashValue));
+            Assert.That(definition.BattleDefinitionHashValue, Is.Not.EqualTo(historical.BattleDefinitionHashValue));
+            Assert.That(definition.PriorReplayDefinition.Rules.ScalarImpact.AlignDisplacement, Is.False);
+            var previousTempo = definition.PriorReplayDefinition.PriorReplayDefinition;
+            Assert.That(previousTempo.RulesVersion, Is.EqualTo(BattleDefinitionBuilder.CalibratedTempoRulesVersion));
+            Assert.That(previousTempo.PriorReplayDefinition.Units.All(unit => unit.InitialHealth == 200), Is.True);
             var heroSetId = new ActionSetId(LegacyIdMigrationManifest.ActionSetRadius1);
             var weapon = ScriptableObject.CreateInstance<WeaponBattleProfile>();
             try

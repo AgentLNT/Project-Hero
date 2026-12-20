@@ -14,10 +14,11 @@ namespace ProjectHero.Authoring
     public static partial class BattleDefinitionBuilder
     {
         private static BattleDefinitionBuildResult WithMainHandEquipment(BattleDefinition source, EncounterDefinition encounter,
-            IReadOnlyList<BattleUnitPlacement> placements, DefinitionErrorCollector errors)
+            IReadOnlyList<BattleUnitPlacement> placements, DefinitionErrorCollector errors, bool useSmallCombatValues)
         {
-            var equipped = placements.Where(placement => placement.MainHand != null).ToDictionary(placement => placement.SlotId);
-            if (equipped.Count == 0) return BattleDefinitionBuildResult.Success(source, null);
+            var configured = placements.Where(placement => placement.MainHand != null
+                || (useSmallCombatValues && placement.Unit.Traits.IsCombatant)).ToDictionary(placement => placement.SlotId);
+            if (configured.Count == 0) return BattleDefinitionBuildResult.Success(source, null);
 
             var weapons = new Dictionary<string, WeaponBattleProfile>(StringComparer.Ordinal);
             var units = source.Units.ToDictionary(unit => unit.UnitDefinitionId);
@@ -27,27 +28,28 @@ namespace ProjectHero.Authoring
             for (int i = 0; i < slots.Length; i++)
             {
                 var slot = slots[i];
-                if (!equipped.TryGetValue(slot.SlotId, out var placement)) continue;
+                if (!configured.TryGetValue(slot.SlotId, out var placement)) continue;
                 var unit = units[slot.DefinitionId];
                 var weapon = placement.MainHand;
                 var attributes = placement.WeaponAttributes ?? new CombatAttributesV05();
-                if (placement.SkillSet == null || !IsSkillIdSegment(weapon.ConfigurationId)
-                    || weapon.Techniques == null || weapon.Techniques.Length == 0 || attributes.Validate() != null
-                    || !Enum.IsDefined(typeof(AttackGrowthAttribute), weapon.GrowthAttribute))
+                if (placement.SkillSet == null || attributes.Validate() != null || (weapon != null
+                    && (!IsSkillIdSegment(weapon.ConfigurationId) || weapon.Techniques == null || weapon.Techniques.Length == 0
+                        || !Enum.IsDefined(typeof(AttackGrowthAttribute), weapon.GrowthAttribute))))
                 {
-                    errors.Add("MAIN_HAND_CONFIG_INVALID", weapon.name, slot.SlotId.Value);
+                    errors.Add("MAIN_HAND_CONFIG_INVALID", weapon?.name ?? unit.UnitDefinitionId.Value, slot.SlotId.Value);
                     continue;
                 }
-                if (weapons.TryGetValue(weapon.ConfigurationId, out var existingWeapon) && existingWeapon != weapon)
+                if (weapon != null && weapons.TryGetValue(weapon.ConfigurationId, out var existingWeapon) && existingWeapon != weapon)
                 {
                     errors.Add("MAIN_HAND_ID_DUPLICATE", weapon.ConfigurationId, slot.SlotId.Value);
                     continue;
                 }
-                weapons[weapon.ConfigurationId] = weapon;
+                if (weapon != null) weapons[weapon.ConfigurationId] = weapon;
 
-                int rank = weapon.GrowthAttribute == AttackGrowthAttribute.Strength ? attributes.Strength : attributes.Agility;
-                string suffix = $"{weapon.ConfigurationId}.rank_{rank}";
-                var setId = new ActionSetId($"action_set.equipped.{suffix}.{unit.ActionSetId.Value}");
+                int rank = weapon?.GrowthAttribute == AttackGrowthAttribute.Strength ? attributes.Strength : attributes.Agility;
+                string suffix = weapon == null ? $"small_values.str_{attributes.Strength}.agi_{attributes.Agility}"
+                    : $"equipped.{weapon.ConfigurationId}.rank_{rank}";
+                var setId = new ActionSetId($"action_set.{suffix}.{unit.ActionSetId.Value}");
                 if (source.FindActionSet(setId) != null)
                 {
                     errors.Add("MAIN_HAND_ID_DUPLICATE", setId.Value, slot.SlotId.Value);
@@ -55,14 +57,23 @@ namespace ProjectHero.Authoring
                 }
                 if (!sets.ContainsKey(setId))
                 {
-                    var set = BuildMainHandActionSet(source, unit.ActionSetId, setId, weapon, attributes, rank, errors, slot.SlotId.Value);
+                    var set = BuildMainHandActionSet(source, unit.ActionSetId, setId, placement, attributes, rank,
+                        useSmallCombatValues, errors);
                     if (set == null) continue;
                     sets.Add(setId, BattleDefinitionAssembler.BuildActionSet(setId.Value, set.Select(action => action.ActionSpecId).ToArray()));
                     foreach (var action in set) actions.Add(action.ActionSpecId, action);
                 }
 
-                var unitId = new UnitDefinitionId($"{unit.UnitDefinitionId.Value}.equipped.{suffix}");
+                var unitId = new UnitDefinitionId($"{unit.UnitDefinitionId.Value}.{suffix}");
                 var resolved = unit with { UnitDefinitionId = unitId, ActionSetId = setId };
+                if (useSmallCombatValues && unit.Traits.IsCombatant)
+                    resolved = resolved with
+                    {
+                        InitialHealth = attributes.MaximumHealth,
+                        ScalarControlResistanceUnits = LegacyImpactUnits(attributes.StabilityQ10),
+                        ActionSpeed = 20f,
+                        MoveSpeed = attributes.MoveSpeed
+                    };
                 if (units.TryGetValue(unitId, out var previous) && previous != resolved)
                 {
                     errors.Add("MAIN_HAND_ID_DUPLICATE", unitId.Value, slot.SlotId.Value);
@@ -79,12 +90,12 @@ namespace ProjectHero.Authoring
             foreach (var value in encounters)
                 if (value.DynamicSpawns != null) used.UnionWith(value.DynamicSpawns.Select(spawn => spawn.DefinitionId));
             foreach (var slot in encounter.Slots)
-                if (equipped.ContainsKey(slot.SlotId) && !used.Contains(slot.DefinitionId)) units.Remove(slot.DefinitionId);
+                if (configured.ContainsKey(slot.SlotId) && !used.Contains(slot.DefinitionId)) units.Remove(slot.DefinitionId);
 
             var orderedUnits = Array.AsReadOnly(units.Values.OrderBy(unit => unit.UnitDefinitionId.Value, StringComparer.Ordinal).ToArray());
             var orderedSets = Array.AsReadOnly(sets.Values.OrderBy(set => set.ActionSetId.Value, StringComparer.Ordinal).ToArray());
             var orderedActions = Array.AsReadOnly(actions.Values.OrderBy(action => action.ActionSpecId.Value, StringComparer.Ordinal).ToArray());
-            return BattleDefinitionBuildResult.Success(source with
+            return BattleDefinitionBuildResult.Success(WithPreviousScalarRules(source with
             {
                 Units = orderedUnits, Actions = orderedActions, ActionSets = orderedSets, Encounters = encounters,
                 PriorReplayDefinition = source,
@@ -93,20 +104,27 @@ namespace ProjectHero.Authoring
                     source.AdrenalineRules, source.FactionModel, source.DamageChannels, source.ImpactProfiles, orderedUnits,
                     orderedActions, source.AttackPatterns, source.Volumes, source.MovementPatterns, orderedSets,
                     source.StatusEffects, encounters, source.DefaultDynamicSpawnPolicy)
-            }, null);
+            }), null);
         }
 
         private static List<ActionSpec> BuildMainHandActionSet(BattleDefinition source, ActionSetId bodySetId,
-            ActionSetId setId, WeaponBattleProfile weapon, CombatAttributesV05 attributes, int rank,
-            DefinitionErrorCollector errors, string origin)
+            ActionSetId setId, BattleUnitPlacement placement, CombatAttributesV05 attributes, int rank,
+            bool useSmallCombatValues, DefinitionErrorCollector errors)
         {
+            var weapon = placement.MainHand;
+            string origin = placement.SlotId.Value;
+            var defaults = placement.SkillSet.SmallValueTechniques ?? Array.Empty<BattleSkillSetProfile.SmallValueTechnique>();
+            var techniques = weapon == null
+                ? defaults.Select(technique => (technique?.ActionId, technique?.BaseStrengthQ10 ?? 0,
+                    technique?.Recipe ?? default, technique?.GrowthAttribute ?? default))
+                : weapon.Techniques.Select(technique => (technique?.ActionId, technique?.BaseStrengthQ10 ?? -1,
+                    technique?.Recipe ?? default, weapon.GrowthAttribute));
             var body = source.FindActionSet(bodySetId);
             var result = new List<ActionSpec>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var technique in weapon.Techniques)
+            foreach (var (key, configuredStrength, configuredRecipe, growth) in techniques)
             {
-                string key = technique?.ActionId;
-                if (!IsSkillIdSegment(key) || !seen.Add(key) || technique.BaseStrengthQ10 < 0)
+                if (!IsSkillIdSegment(key) || !seen.Add(key) || configuredStrength < 0)
                 {
                     errors.Add("MAIN_HAND_TECHNIQUE_INVALID", key, origin);
                     return null;
@@ -123,8 +141,19 @@ namespace ProjectHero.Authoring
                 var attack = (AttackPayloadSpec)basis.Payload;
                 try
                 {
-                    attack = GrowMainHandAttack(attack, weapon, technique, attributes, rank);
-                    var id = new ActionSpecId($"action.{key}.equipped.{setId.Value}");
+                    int strength = configuredStrength;
+                    var recipe = configuredRecipe;
+                    if (useSmallCombatValues && strength == 0)
+                    {
+                        var matchesById = defaults.Where(item => item?.ActionId == key).ToArray();
+                        if (matchesById.Length != 1 || matchesById[0].BaseStrengthQ10 <= 0)
+                            throw new LogicDefinitionException("SMALL_COMBAT_STRENGTH_REQUIRED");
+                        strength = matchesById[0].BaseStrengthQ10;
+                        recipe = matchesById[0].Recipe;
+                    }
+                    attack = GrowMainHandAttack(attack, recipe, strength, growth, attributes, rank);
+                    string loadout = weapon == null ? "small_values" : "equipped";
+                    var id = new ActionSpecId($"action.{key}.{loadout}.{setId.Value}");
                     var action = basis with { ActionSpecId = id, Payload = attack };
                     string error = ActionDefinitionValidation.ValidateActionSpec(action, source.Rules, null, null);
                     if (error != null || source.FindAction(id) != null)
@@ -140,15 +169,20 @@ namespace ProjectHero.Authoring
                     return null;
                 }
             }
+            if (result.Count == 0)
+            {
+                errors.Add("SMALL_COMBAT_STRENGTH_REQUIRED", placement.SkillSet.ConfigurationId, origin);
+                return null;
+            }
             return result;
         }
 
-        private static AttackPayloadSpec GrowMainHandAttack(AttackPayloadSpec attack, WeaponBattleProfile weapon,
-            WeaponBattleProfile.Technique technique, CombatAttributesV05 attributes, int rank)
+        private static AttackPayloadSpec GrowMainHandAttack(AttackPayloadSpec attack, PhysicalRecipe recipe,
+            int baseStrengthQ10, AttackGrowthAttribute growth, CombatAttributesV05 attributes, int rank)
         {
-            if (technique.BaseStrengthQ10 > 0)
+            if (baseStrengthQ10 > 0)
             {
-                var strength = new AttackStrengthV05(technique.Recipe, technique.BaseStrengthQ10, weapon.GrowthAttribute);
+                var strength = new AttackStrengthV05(recipe, baseStrengthQ10, growth);
                 return attack with
                 {
                     DamageComponents = Array.AsReadOnly(new[] { CombatValuesV05.Damage(attributes, strength) }),
