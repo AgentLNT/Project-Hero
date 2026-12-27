@@ -21,6 +21,8 @@ namespace ProjectHero.Core.Compatibility.Authoring
     {
         [Tooltip("场景中预先摆放的单位视图。留空时使用 Battle Unit 的 Visual Prefab。")]
         public CombatUnitView SceneView;
+        [Tooltip("仅替换这个场景位置的主手武器。留空时沿用单位配置。")]
+        public WeaponBattleProfile MainHandOverride;
     }
 
     /// <summary>Neutral authoring host. Uses authored values and shared configuration assets, never Legacy units or clocks.</summary>
@@ -88,7 +90,7 @@ namespace ProjectHero.Core.Compatibility.Authoring
         private WeaponBattleProfile _playerMainHand;
         public string SourceName => nameof(NewBattleSimulationSource);
         public string LastConfigurationError { get { Build(); return _error; } }
-        public WeaponBattleProfile DefaultPlayerMainHand => PlayerSlot()?.Profile.MainHand;
+        public WeaponBattleProfile DefaultPlayerMainHand => PlayerSlot()?.MainHandOverride ?? PlayerSlot()?.Profile.MainHand;
 
         public void Configure(LegacyUnitStatInputs hero, LegacyUnitStatInputs enemy, ulong rngSeed, int metaResource)
         {
@@ -152,7 +154,8 @@ namespace ProjectHero.Core.Compatibility.Authoring
                 var encounterId = new EncounterDefinitionId(LegacyIdMigrationManifest.MainEncounterId);
                 var definition = _useUtilityEnemyAi ? BattleDefinitionBuilder.WithProductionEnemyAi(result.Definition) : result.Definition;
                 var placements = Array.ConvertAll(roster, slot => slot?.Read(slot.SlotId == LegacyIdMigrationManifest.SlotHero
-                    ? _playerMainHand : null, slot.SlotId == LegacyIdMigrationManifest.SlotHero ? _growthChoice : BattleGrowthChoice.保留));
+                    ? _playerMainHand ?? slot.MainHandOverride : slot.MainHandOverride,
+                    slot.SlotId == LegacyIdMigrationManifest.SlotHero ? _growthChoice : BattleGrowthChoice.保留));
                 if (placements.Length > 0)
                 {
                     var authored = BattleDefinitionBuilder.WithAuthoredUnits(definition, encounterId, placements,

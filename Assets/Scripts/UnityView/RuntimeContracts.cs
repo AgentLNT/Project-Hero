@@ -103,6 +103,13 @@ namespace ProjectHero.Core.Compatibility.Runtime
         {
             if (Definition == null) return "SIMULATION_SOURCE_MISSING_DEFINITION";
             if (RuntimeInputs == null) return "SIMULATION_SOURCE_MISSING_RUNTIME_INPUTS";
+            if (SceneUnitViews.Count > 0 && Definition.FindEncounter(EncounterId) is { } encounter)
+                foreach (var slot in encounter.Slots)
+                {
+                    if (!SceneUnitViews.TryGetValue(slot.SlotId, out var view) || !view) continue;
+                    string error = view.ValidateAttackModels(Definition, slot.DefinitionId.Value);
+                    if (error != null) return error + "|" + slot.SlotId.Value;
+                }
             return null;
         }
     }

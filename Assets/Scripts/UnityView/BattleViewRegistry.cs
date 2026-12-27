@@ -3,18 +3,28 @@ using System.Collections.Generic;
 using ProjectHero.Core.Compatibility.Runtime;
 using ProjectHero.Logic;
 using ProjectHero.Logic.Events;
+using ProjectHero.Logic.Grid;
 using ProjectHero.Logic.Ids;
 using ProjectHero.Logic.Initialization;
+using ProjectHero.Logic.Interactions;
+using ProjectHero.Logic.Simulation;
 using ProjectHero.Logic.Snapshots;
 using UnityEngine;
 
 namespace ProjectHero.UnityView
 {
+    // Sample trails after CombatUnitView.LateUpdate has advanced the visual anchors.
+    [DefaultExecutionOrder(100)]
     public sealed class BattleViewRegistry : MonoBehaviour, IBattleViewConsumer, IBattleViewLifetimeConsumer
     {
         // Serialized for the legacy comparison scene. Authored rosters supply views through the seed.
         [SerializeField, HideInInspector]
         private CombatUnitView[] _views = Array.Empty<CombatUnitView>();
+        [SerializeField] private Camera _motionCamera;
+        [SerializeField] private Material _motionMaterial;
+        private CombatMotionEffects _motionEffects;
+        private long _endTick;
+        private float _endElapsed;
         private readonly Dictionary<long, CombatUnitView> _byUnit = new Dictionary<long, CombatUnitView>();
         private readonly List<CombatUnitView> _createdViews = new List<CombatUnitView>();
         private GridView _grid;
@@ -26,6 +36,7 @@ namespace ProjectHero.UnityView
         { foreach (var view in _byUnit.Values) if (view != null) view.SetPresentationPaused(paused); }
         public void ReleaseVisuals()
         {
+            ReleaseEffects();
             foreach (var view in _byUnit.Values) if (view != null) view.Unbind();
             foreach (var view in _createdViews)
                 if (view != null)
@@ -39,12 +50,36 @@ namespace ProjectHero.UnityView
             _byUnit.Clear(); Feedback.Reset();
         }
 
+        private void ReleaseEffects()
+        {
+            _motionEffects?.Dispose();
+            _motionEffects = null;
+            _endTick = -1;
+            _endElapsed = 0;
+        }
+
+        private void OnDestroy() => ReleaseEffects();
+
+        private void LateUpdate()
+        {
+            if (_motionEffects == null) return;
+            if (_endTick >= 0)
+            {
+                _endElapsed += Time.unscaledDeltaTime;
+                long ticks = (long)(_endElapsed * UnityBattleDriver.TicksPerSecond);
+                _motionEffects.Finish(_endTick + ticks);
+                if (ticks >= 16) _endTick = -1;
+            }
+            _motionEffects.RenderFrame(_byUnit);
+        }
+
         public void Bind(BattleInitializationResult mapping, LogicSnapshot snapshot)
             => Bind(mapping, snapshot, null, null);
 
         internal void Bind(BattleInitializationResult mapping, LogicSnapshot snapshot,
             GridView grid, BattleSimulationSeed seed)
         {
+            ReleaseEffects();
             _grid = grid;
             _seed = seed;
             var pending = new Dictionary<long, CombatUnitView>();
@@ -84,9 +119,11 @@ namespace ProjectHero.UnityView
                             view.ConfigureFootprintModel(model, seed.Definition.FindVolume(definition.VolumeSpecId));
                         }
                     }
-                    view.Bind(new UnitId(unit.UnitId), faction, unit);
+                    view.Bind(new UnitId(unit.UnitId), faction, unit, seed?.Definition);
                     if (created || !unit.Traits.IsCombatant) view.ApplySnapshot(unit);
                 }
+            if (_motionCamera && _motionMaterial && grid && seed != null)
+                _motionEffects = new CombatMotionEffects(_motionCamera, grid, _motionMaterial, transform, seed.Definition);
             Feedback.Reset();
 
             void RegisterSceneView(EncounterSlotId slot, CombatUnitView view)
@@ -110,9 +147,51 @@ namespace ProjectHero.UnityView
                     if (_byUnit.TryGetValue(unit.UnitId, out var view) && view != null) view.Consume(fact);
                 Feedback.Consume(fact);
             }
+            PreviewForcedSteps(snapshot);
             foreach (var unit in snapshot.Units)
                 if (_byUnit.TryGetValue(unit.UnitId, out var view) && view != null)
                 { view.ApplyMovementSnapshot(snapshot); view.ApplySnapshot(unit); }
+            _motionEffects?.Consume(events, snapshot, _byUnit);
+            if (snapshot.BattleEnd.IsEnded) _endTick = snapshot.Tick;
+        }
+
+        // Check known obstacles once at step start. Use a private grid: the
+        // simulation still adjudicates actual occupancy at NextStepTick.
+        private void PreviewForcedSteps(LogicSnapshot snapshot)
+        {
+            if (_seed == null) return;
+            HashSet<long> arrivals = null;
+            foreach (var unit in snapshot.Units)
+                if (unit.ForcedMotion is { } motion && motion.NextStepTick - motion.StepTicks == snapshot.Tick)
+                    (arrivals ??= new HashSet<long>()).Add(motion.NextStepTick);
+            if (arrivals == null) return;
+            var encounter = _seed.Definition.FindEncounter(_seed.EncounterId);
+            var grid = new LogicGrid(encounter.GridBoundary, encounter.StaticWalls, encounter.UseTriangleOccupancy);
+            foreach (var unit in snapshot.Units)
+            {
+                if (!unit.IsAlive) continue;
+                var id = new UnitId(unit.UnitId);
+                var position = new GridPoint(unit.X, unit.Y);
+                var facing = (GridDirection)unit.Facing;
+                var spec = _seed.Definition.FindUnit(new UnitDefinitionId(unit.DefinitionId));
+                var directions = _seed.Definition.FindVolume(spec.VolumeSpecId)?.Directions;
+                var error = directions == null ? grid.RegisterUnitWithPointFootprint(id, position, facing)
+                    : grid.RegisterUnit(id, position, facing, directions);
+                if (error != null) return;
+            }
+            var solver = new ForcedDisplacementSolver(grid);
+            foreach (long arrival in arrivals)
+            {
+                var requests = new List<ForcedDisplacementRequest>();
+                foreach (var unit in snapshot.Units)
+                    if (unit.IsAlive && unit.ForcedMotion is { } m && m.NextStepTick == arrival)
+                        requests.Add(new ForcedDisplacementRequest(new UnitId(unit.UnitId), m.Direction, 1,
+                            m.RemainingMomentumUnits, m.ConflictGroupKey));
+                var batch = solver.ResolveAll(requests, snapshot.Units, encounter.GridBoundary, arrival);
+                foreach (var result in batch.Resolutions)
+                    if (result.AppliedSteps == 0 && _byUnit.TryGetValue(result.TargetUnitId.Value, out var view))
+                        view.BlockProjectedStep(arrival);
+            }
         }
 
         private void CreateView(UnitCreatedEvent created, LogicSnapshot snapshot)
@@ -127,7 +206,7 @@ namespace ProjectHero.UnityView
             if (TryGetVisualPrefab(unit, out var prefab))
             {
                 var createdView = CreatePrefabView(unit, prefab);
-                createdView.BindCreated(unit);
+                createdView.BindCreated(unit, _seed?.Definition);
                 _byUnit.Add(unit.UnitId, createdView);
                 return;
             }
@@ -141,7 +220,7 @@ namespace ProjectHero.UnityView
             }
             var view = Instantiate(template.gameObject, transform).GetComponent<CombatUnitView>();
             view.gameObject.name = "UnitView-" + unit.UnitId;
-            view.BindCreated(unit); _createdViews.Add(view); _byUnit.Add(unit.UnitId, view);
+            view.BindCreated(unit, _seed?.Definition); _createdViews.Add(view); _byUnit.Add(unit.UnitId, view);
         }
 
         private bool TryGetVisualPrefab(UnitSnapshot unit, out GameObject prefab)
