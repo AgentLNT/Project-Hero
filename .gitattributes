@@ -3,6 +3,10 @@
 ###############################################################################
 * text=auto
 
+# Keep original animation curves without generating large line-by-line diffs.
+/Assets/QuaterniusRPGTest/Arms/*.anim -diff
+/Assets/QuaterniusRPGTest/KayKitMotion/*.anim -diff
+
 # Sealed validation records are hashed as raw bytes.
 /优化任务/执行记录/后摇多档验证-2026-10-29/** -text
 /优化任务/执行记录/拼刀后摇纠偏-2026-10-29/** -text
