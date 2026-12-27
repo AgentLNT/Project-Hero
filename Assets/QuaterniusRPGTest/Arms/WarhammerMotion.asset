@@ -1,0 +1,40 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a4468aaf175e4aed86b19329c11463d2, type: 3}
+  m_Name: WarhammerMotion
+  m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.CombatAnimationProfile
+  Idle: {fileID: 7400000, guid: 4ca09ec6333aa194899808930b23a499, type: 2}
+  Attack: {fileID: 7400000, guid: 85702d4921d277f40bdf2d112dde1d5f, type: 2}
+  Run: {fileID: 7400000, guid: 2cbc73f278df456458762054875a88cd, type: 2}
+  Hit: {fileID: 7400000, guid: 3e244635bf05555458ade4785fcf1952, type: 2}
+  Guard: {fileID: 7400000, guid: 9064d9be848fbc947bd1f6d2d28434df, type: 2}
+  BlockRecoil: {fileID: 7400000, guid: ca10a67be32369e4882a5bb97d26434a, type: 2}
+  Roll: {fileID: -7580519143377161132, guid: 97be9fe20f2009a4381176d5fcbdd06f, type: 3}
+  Death: {fileID: 4447012609936615250, guid: 97be9fe20f2009a4381176d5fcbdd06f, type: 3}
+  Rise: {fileID: 7400000, guid: a9a7d92197bd5c34fbec78cd3b26ab6a, type: 2}
+  Knockback: {fileID: 7400000, guid: eb0e8bbb9ce254c4299f23442ca9ef08, type: 2}
+  DrivenFall: {fileID: 7400000, guid: d0ed63b8f3ce1cc4ba98277b6befdbd4, type: 2}
+  DirectionalReactions: {fileID: 9100000, guid: c2ef825ced4ad904b85149a11bf42978, type: 2}
+  ReactionGrip: {x: 0.44804317, y: -0.009576477, z: 0.015872851}
+  Style: 2
+  FullBodyAttack: 1
+  NativeWeaponNode: 
+  StrikePoint: {x: -0.0012826314, y: 0.0008643363, z: 0.021932183}
+  DefaultAttacks: []
+  Weapons: []
+  Variants: []
+  RollTicks: 30
+  Release: 0.44444445
+  Contact: 0.64444447
+  Stride: 3.8
+  BlendTicks: 4
+  HitTicks: 18

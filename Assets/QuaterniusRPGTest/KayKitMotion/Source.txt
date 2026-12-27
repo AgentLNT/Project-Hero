@@ -1,0 +1,15 @@
+KayKit Adventurers Character Pack 1.0 — Kay Lousberg (CC0)
+https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/tree/672074b73ba276876a19e8816ecdc5241817ab47
+原包许可见同目录 LICENSE.txt。
+
+以下动作提取自 Knight.glb，已转到项目中的 Quaternius Warrior 骨架。
+动画文件仅适用于此骨架。战斗动作分配和命中时间在上一级 WarriorMotion.asset 中配置。
+
+WarriorThrust    1H_Melee_Attack_Stab                 单手剑突刺，命中帧 26/96
+WarriorCleave    1H_Melee_Attack_Slice_Horizontal     横扫，命中帧 15/64
+WarriorGuard     Blocking                             持剑防御
+WarriorBlockHit  Block_Hit                            格挡受力
+WarriorRise      Lie_StandUp                          被击倒后起身
+
+保留 Warrior 原有握剑方式和基础站姿。防御动作由左手持盾调整为右手持剑。
+起身衔接 Warrior 的 Death 倒地末帧，下肢使用倒放的倒地动作，上身结合 KayKit 起身动作。

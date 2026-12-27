@@ -3085,6 +3085,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 2032454930}
   _animator: {fileID: 468790346}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &668870250
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -3424,6 +3425,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 2003151416}
   _animator: {fileID: 275269706}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &722096839
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -3967,6 +3969,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 1433528176}
   _animator: {fileID: 1098088892}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!1 &795288063
 GameObject:
   m_ObjectHideFlags: 0
@@ -5608,6 +5611,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 972011353}
   _animator: {fileID: 2057009279}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &996992041
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -5893,6 +5897,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 886050223}
   _animator: {fileID: 870788745}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!1001 &1098088891
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -6608,6 +6613,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 381316742}
   _animator: {fileID: 743369998}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &1235842313
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -6960,6 +6966,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.BattleViewRegistry
   _views: []
+  _motionCamera: {fileID: 330585545}
+  _motionMaterial: {fileID: 2100000, guid: 9352120a4b71dfb44bdd0de14c8d50bc, type: 2}
 --- !u!114 &1306963361
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -7811,6 +7819,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 625322637}
   _animator: {fileID: 53117738}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &1554010261
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -7951,6 +7960,7 @@ MonoBehaviour:
     Faction: 0
     Controller: 1
     SceneView: {fileID: 1974902049}
+    MainHandOverride: {fileID: 11400000, guid: e39deb1d43264c3583267a4e47bbd3e0, type: 2}
   - SlotId: hero.wing
     Profile: {fileID: 11400000, guid: ed1f7e5e1f090ab49a9b1b0af20a584b, type: 2}
     Position: {x: -5, y: 3}
@@ -7979,6 +7989,7 @@ MonoBehaviour:
     Faction: 0
     Controller: 1
     SceneView: {fileID: 1235842312}
+    MainHandOverride: {fileID: 11400000, guid: df21c216974f4c62a26d5220503ce94c, type: 2}
   - SlotId: enemy.skirmisher
     Profile: {fileID: 11400000, guid: c7680102704173d419f34c01394d76d8, type: 2}
     Position: {x: -1, y: 3}
@@ -7993,6 +8004,7 @@ MonoBehaviour:
     Faction: 1
     Controller: 2
     SceneView: {fileID: 1908213858}
+    MainHandOverride: {fileID: 11400000, guid: e39deb1d43264c3583267a4e47bbd3e0, type: 2}
   - SlotId: enemy.wing
     Profile: {fileID: 11400000, guid: ed1f7e5e1f090ab49a9b1b0af20a584b, type: 2}
     Position: {x: 9, y: -3}
@@ -8007,6 +8019,7 @@ MonoBehaviour:
     Faction: 1
     Controller: 2
     SceneView: {fileID: 2133562190}
+    MainHandOverride: {fileID: 11400000, guid: df21c216974f4c62a26d5220503ce94c, type: 2}
   - SlotId: enemy.guard
     Profile: {fileID: 11400000, guid: 7479f85c4e8b7614e89a3af4434e40ea, type: 2}
     Position: {x: 8, y: 8}
@@ -8857,6 +8870,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 814728399}
   _animator: {fileID: 1746569228}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &1832271443
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -9396,6 +9410,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 1387217035}
   _animator: {fileID: 1225328427}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &1908213859
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -9750,6 +9765,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 698810842}
   _animator: {fileID: 426933261}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &1974902050
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -10392,6 +10408,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 521314123}
   _animator: {fileID: 2074740848}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &2086936602
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -10533,6 +10550,7 @@ MonoBehaviour:
   _heightOffset: 0.11
   _bodyVisual: {fileID: 55687687}
   _animator: {fileID: 1834703458}
+  _animationProfile: {fileID: 11400000, guid: 3c86a2a10385ddd48ba1117f124bfaa4, type: 2}
 --- !u!136 &2133562191
 CapsuleCollider:
   m_ObjectHideFlags: 0

@@ -1,0 +1,40 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a4468aaf175e4aed86b19329c11463d2, type: 3}
+  m_Name: LongSpearMotion
+  m_EditorClassIdentifier: ProjectHero.UnityView::ProjectHero.UnityView.CombatAnimationProfile
+  Idle: {fileID: 7400000, guid: 67f00d5856f179340873b352987c0ec2, type: 2}
+  Attack: {fileID: 7400000, guid: 480aab186b9033d4997efe0518df79bc, type: 2}
+  Run: {fileID: 7400000, guid: 73c6489e7eb489242b6f06ad6f38dbcc, type: 2}
+  Hit: {fileID: 7400000, guid: 8c696d2c2fccdcb4baf7ae5e94366d76, type: 2}
+  Guard: {fileID: 7400000, guid: 8893ad1f4220e384ab0d2b4048d61aaa, type: 2}
+  BlockRecoil: {fileID: 7400000, guid: d007b8a6e732b794c8820200dccac576, type: 2}
+  Roll: {fileID: -7580519143377161132, guid: 97be9fe20f2009a4381176d5fcbdd06f, type: 3}
+  Death: {fileID: 4447012609936615250, guid: 97be9fe20f2009a4381176d5fcbdd06f, type: 3}
+  Rise: {fileID: 7400000, guid: a9a7d92197bd5c34fbec78cd3b26ab6a, type: 2}
+  Knockback: {fileID: 7400000, guid: b742d75802a83204aa8fbc0e154481bb, type: 2}
+  DrivenFall: {fileID: 7400000, guid: 61cf4fe3d6787c940b4f43b2cd6a8bea, type: 2}
+  DirectionalReactions: {fileID: 9100000, guid: 87b6669c95073a349b7d2a09da32bb8d, type: 2}
+  ReactionGrip: {x: 0.632043, y: -0.009333901, z: 0.015722523}
+  Style: 1
+  FullBodyAttack: 1
+  NativeWeaponNode: 
+  StrikePoint: {x: -0.0012829518, y: 0.00086220616, z: 0.042461637}
+  DefaultAttacks: []
+  Weapons: []
+  Variants: []
+  RollTicks: 30
+  Release: 0.36666667
+  Contact: 0.5
+  Stride: 3.8
+  BlendTicks: 4
+  HitTicks: 18
