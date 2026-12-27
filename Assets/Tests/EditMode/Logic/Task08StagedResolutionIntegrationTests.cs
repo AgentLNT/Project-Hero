@@ -495,6 +495,118 @@ namespace ProjectHero.Logic.Tests
             Assert.That(arrow.Tick, Is.EqualTo(actual.Tick));
         }
 
+        [TestCase(-1)]
+        [TestCase(0)]
+        public void PurePushStartsOnDamageTickAndDoesNotCancelOutgoingHit(int offset)
+            => CheckStrikeDuringPush(offset, GridDirection.East, 0, false);
+
+        [TestCase(GridDirection.West, -1, 1)]
+        [TestCase(GridDirection.West, 0, 1)]
+        [TestCase(GridDirection.West, 1, 1)]
+        [TestCase(GridDirection.South, -1, 1)]
+        [TestCase(GridDirection.South, 0, 1)]
+        [TestCase(GridDirection.South, 1, 1)]
+        [TestCase(GridDirection.West, 0, 2)]
+        public void FinalStepCommitsBeforeStrikeGeometryIsResolved(GridDirection direction, int arrivalOffset, int steps)
+        {
+            // Only one of these two one-triangle attacks can hit the monster.
+            // A hit from the old cell would expose a stale attack origin.
+            CheckStrikeDuringPush(arrivalOffset, direction, steps, false);
+            CheckStrikeDuringPush(arrivalOffset, direction, steps, true);
+        }
+
+        private static void CheckStrikeDuringPush(int offset, GridDirection direction, int steps, bool fromDestination)
+        {
+            // A third attacker hits the hero from behind without crossing the hero's attack area.
+            var baseline = BuildDefinition();
+            var attack = baseline.Actions.Single();
+            var rules = BattleRules.WalkingDisplacementV2 with { UseExplicitControlEffects = true, ScalarImpact = new ScalarImpactRules() };
+            int travel = steps * BattleRules.DefaultWalkBaseStepTicks * (int)rules.PathCostRules.StepWeightUnits(direction);
+            long hit = ImpactTick + travel;
+            long arrival = hit + offset;
+            var delta = GridNeighborTable.OffsetPoint(direction);
+            var destination = new GridPoint(steps * delta.X, steps * delta.Y);
+            if (steps > 0)
+            {
+                var origin = fromDestination ? destination : SingleHeroAnchor;
+                var target = new TrianglePoint(6 - origin.X, 1 - origin.Y, 1);
+                var narrow = new AttackPatternSpec(new AttackPatternId("attack.pattern.arrival"),
+                    Enumerable.Range(0, GridDirectionInfo.DirectionCount).Select(i =>
+                        new DirectionalTriangleSet((GridDirection)i, new[] { target })).ToArray());
+                attack = attack with
+                {
+                    Timing = new AttackTimingSpec(AttackBaseWindupTicks + travel, AttackRecoveryTicks),
+                    Payload = ((AttackPayloadSpec)attack.Payload) with { Pattern = narrow }
+                };
+                baseline = baseline with { AttackPatterns = baseline.AttackPatterns.Append(narrow).ToArray() };
+            }
+            var wing = new UnitId(3);
+            var wingSlot = Slot("wing");
+            var pattern = new AttackPatternSpec(new AttackPatternId("attack.pattern.rear"),
+                Enumerable.Range(0, GridDirectionInfo.DirectionCount).Select(i => new DirectionalTriangleSet(
+                    (GridDirection)i, new[] { new TrianglePoint(11, 0, 1) })).ToArray());
+            var push = attack with
+            {
+                ActionSpecId = Spec("action.rear"),
+                Timing = new AttackTimingSpec(5 + offset, AttackRecoveryTicks),
+                Payload = ((AttackPayloadSpec)attack.Payload) with
+                {
+                    ControlEffects = AttackControlEffects.Displacement, ScalarImpactUnits = steps == 2 ? 22000 : 12000,
+                    MomentumDirectionOffsetSteps = (int)direction, Pattern = pattern
+                }
+            };
+            var encounter = baseline.Encounters.Single();
+            var definition = baseline with
+            {
+                Rules = rules,
+                Actions = new[] { attack, push },
+                ActionSets = new[] { baseline.ActionSets.Single() with { ActionSpecIds = new[] { attack.ActionSpecId, push.ActionSpecId } } },
+                AttackPatterns = baseline.AttackPatterns.Append(pattern).ToArray(),
+                Encounters = new[] { encounter with
+                {
+                    Slots = encounter.Slots.Append(encounter.Slots[1] with
+                        { SlotId = wingSlot, InitialPosition = new GridPoint(-8, 0), InitialFacing = GridDirection.East }).ToArray(),
+                    Controllers = new[] { new ControllerBinding(Player, CommandSourceKind.Player, new[] { Slot("hero"), Slot("monster"), wingSlot }) }
+                } }
+            };
+            using var sim = BattleSimulation.Create(definition, EncounterId, Inputs);
+            var rig = new Rig { Sim = sim, PlayerEntry = sim.CommandIngress.FindEntry(Player) };
+            sim.WindowManager.ScheduleWindow(0, Hero, 4);
+            sim.WindowManager.ScheduleWindow(4, wing, WindowDuration);
+            var first = new AddOrdinaryPlanOperation(1, Hero, attack.ActionSpecId, 1, default, Monster, GridDirection.East, null);
+            var second = new AddOrdinaryPlanOperation(2, wing, push.ActionSpecId, 6, default, Hero, GridDirection.East, null);
+            bool shouldHit = steps == 0 || fromDestination == (arrival <= hit);
+            for (int tick = 0; tick <= hit + (steps == 0 ? 0 : 1); tick++)
+            {
+                var step = tick == 1 || tick == 6
+                    ? StepOnce(rig, tick, new CommandRequest(tick, new ScheduleEditScope(sim.ScheduleRevision, sim.CurrentTurnWindow.WindowId),
+                        new ScheduleEditPayload(new[] { tick == 1 ? first : second })))
+                    : StepOnce(rig, tick);
+                var damage = step.Events.Events.OfType<DamageChannelResolvedEvent>().Where(e => e.AfterBlockDamageQ10 > 0);
+                var start = step.Events.Events.OfType<ForcedDisplacementStartedEvent>().SingleOrDefault(e => e.TargetUnitId == Hero);
+                Assert.That(damage.Any(e => e.TargetUnitId == Hero), Is.EqualTo(tick == ImpactTick + offset), "incoming at " + tick);
+                Assert.That(start != null, Is.EqualTo(tick == ImpactTick + offset), "push at " + tick);
+                Assert.That(damage.Count(e => e.TargetUnitId == Monster), Is.EqualTo(shouldHit && tick == hit ? 1 : 0),
+                    $"outgoing at {tick}, aimed from destination={fromDestination}");
+                var hero = sim.CurrentSnapshot.Units.Single(u => u.UnitId == Hero.Value);
+                Assert.That(hero.ForcedMotion != null, Is.EqualTo(tick >= ImpactTick + offset && (steps == 0 || tick < arrival)));
+                if (steps == 0)
+                {
+                    Assert.That(hero.X, Is.EqualTo(SingleHeroAnchor.X));
+                    continue;
+                }
+                var end = step.Events.Events.OfType<ForcedDisplacementEndedEvent>().SingleOrDefault(e => e.TargetUnitId == Hero);
+                Assert.That(end != null, Is.EqualTo(tick == arrival), "final step at " + tick);
+                if (end == null) continue;
+                Assert.That(end.Reason, Is.EqualTo(ForcedDisplacementExitReason.MomentumExhausted));
+                Assert.That(new GridPoint(hero.X, hero.Y), Is.EqualTo(destination));
+                var move = step.Events.Events.OfType<ForcedDisplacementResolvedEvent>().Single(e => e.TargetUnitId == Hero);
+                Assert.That(move.AppliedSteps, Is.EqualTo(1));
+                if (tick == hit && shouldHit)
+                    Assert.That(move.Sequence, Is.LessThan(damage.Single(e => e.TargetUnitId == Monster).Sequence));
+            }
+        }
+
         [Test]
         public void ADefenderPushedIntoAnExistingThreatCanBlockTheFollowUp()
         {
